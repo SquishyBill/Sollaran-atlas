@@ -681,7 +681,9 @@ export function loadEncounter(state, enc, { rollHp = false, rng = Math.random } 
 // ── preparing fights ────────────────────────────────────────────────
 // A prepared fight is built in the Prep tab, one change at a time, and kept (encounters/{id}). Running it puts its enemies in the
 // Fight tab. These return a new tidy fight each time and never change the one given.
-export const newEncounter = (name) => ({ name: text(name, 60), players: [], groups: [], items: [] });
+export const newEncounter = (name, players = []) => normalizeEncounter({ name, players, groups: [], items: [] });
+export const encounterAddPlayer = (enc, name) => { const e = normalizeEncounter(enc); return normalizeEncounter({ ...e, players: [...e.players, name] }); };
+export const encounterRemovePlayer = (enc, name) => { const e = normalizeEncounter(enc), k = String(name || '').trim().toLowerCase(); return { ...e, players: e.players.filter((p) => p.toLowerCase() !== k) }; };
 export const encounterSetPlayers = (enc, names) => ({ ...normalizeEncounter(enc), players: normalizeEncounter({ players: names }).players });
 export const encounterRename = (enc, name) => ({ ...normalizeEncounter(enc), name: text(name, 60) || normalizeEncounter(enc).name });
 const pruneGroups = (e) => { const used = new Set(e.items.map((i) => i.group).filter(Boolean)); return { ...e, groups: e.groups.filter((g) => used.has(g.id)) }; };
@@ -739,11 +741,11 @@ export function encounterDifficulty(enc, { level, players } = {}) {
   const label = adjusted >= deadly ? 'Deadly' : adjusted >= hard ? 'Hard' : adjusted >= medium ? 'Medium' : adjusted >= easy ? 'Easy' : 'Trivial';
   return { label, xp, adjusted, deadly, level: lv, players: n };
 }
-// Run a prepared fight: whatever enemies are in the fight go and this one's come in. If it names its players, those are the players (the ones
-// in the fight now go); if it names none, the players now in the fight stay, without an initiative.
+// Run a prepared fight: the Fight tab becomes exactly this fight. Whoever and whatever was there goes (the players' hit points and armor are
+// remembered), and its players and enemies come in, without initiatives.
 export function runEncounter(state, enc, opts = {}) {
   const e = normalizeEncounter(enc);
-  const s = loadEncounter(endCombat(state, { keepPlayers: !e.players.length }), e, opts);
+  const s = loadEncounter(endCombat(state, { keepPlayers: false }), e, opts);
   s.fight = { id: text(enc?.id, 60), name: e.name || 'A fight' };
   return s;
 }
