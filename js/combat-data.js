@@ -2,7 +2,7 @@
 // Everything here is plain data in and plain data out, so it can be tested without a page.
 //
 // A fight is { round, started, turn, groups, combatants, log, level, share, showHealth, xpEarned }.
-//   combatant: { id, kind: 'enemy' | 'player', name, color, ac, hp, max, temp, mod, init, group, attacks, text, ref, cr,
+//   combatant: { id, kind: 'enemy' | 'ally' | 'player',   (an ally is run by the DM, on the players' side) name, color, ac, hp, max, temp, mod, init, group, attacks, text, ref, cr,
 //                conds: [{ name, rounds, note }], react, saves: { on, ok, bad }, uses: [{ id, name, max, used, recharge, reset }], hidden }
 //   group:     { id, name, color, init, mod }   (one initiative for everyone in it)
 // A "slot" is one place in the turn order: a group (all together) or a combatant on their own.
@@ -111,7 +111,7 @@ const blank = (o) => ({ id: rid(), kind: 'enemy', name: '', color: 'grey', ac: n
 export function normalizeCombat(raw) {
   const c = raw && typeof raw === 'object' ? raw : {};
   const combatants = (Array.isArray(c.combatants) ? c.combatants : []).filter((x) => x && x.id && x.name).map((x) => ({
-    id: String(x.id), kind: x.kind === 'player' ? 'player' : 'enemy', name: text(x.name, 80), color: colorId(x.color),
+    id: String(x.id), kind: x.kind === 'player' ? 'player' : x.kind === 'ally' ? 'ally' : 'enemy', name: text(x.name, 80), color: colorId(x.color),
     ac: int(x.ac), hp: int(x.hp), max: int(x.max), temp: Math.max(0, int(x.temp) ?? 0), mod: int(x.mod) ?? 0, init: int(x.init), group: x.group ? String(x.group) : null,
     attacks: text(x.attacks, 4000), text: text(x.text, 8000), ref: x.ref ? String(x.ref) : '', cr: crText(x.cr),
     conds: normConds(x.conds), react: !!x.react, saves: normSaves(x.saves), uses: normUses(x.uses), hidden: !!x.hidden,
@@ -202,7 +202,7 @@ const own = (n) => (/s$/i.test(n) ? `${n}’` : `${n}’s`);
 // Put copies of a library enemy into the fight. Several copies are numbered ("Goblin 1", "Goblin 2"), carrying on from
 // any already there. As a group they share one initiative. rollHp gives each its own hit points rolled from its hit dice,
 // where the enemy has them. Returns { state, ids }.
-export function addEnemies(state, enemy, count = 1, { asGroup = false, groupName = '', color = null, rollHp = false, rng = Math.random } = {}) {
+export function addEnemies(state, enemy, count = 1, { asGroup = false, groupName = '', color = null, rollHp = false, rng = Math.random, side = 'enemy' } = {}) {
   const s = clone(state), n = Math.max(1, Math.min(40, Math.floor(Number(count)) || 1));
   const taken = s.combatants.filter((x) => baseName(x.name) === enemy.name).map((x) => Number((x.name.match(/\s(\d+)$/) || [])[1]) || 1);
   const alone = n === 1 && !taken.length;
@@ -214,7 +214,7 @@ export function addEnemies(state, enemy, count = 1, { asGroup = false, groupName
     ids.push(id);
     let hp = enemy.hp ?? null;
     if (rollHp && enemy.hpDice) { const r = rollDice(enemy.hpDice, rng); if (r) hp = Math.max(1, r.total); }
-    s.combatants.push(blank({ id, kind: 'enemy', name: alone ? enemy.name : `${enemy.name} ${++next}`, color: colorId(color || enemy.color), ac: enemy.ac ?? null, hp, max: hp,
+    s.combatants.push(blank({ id, kind: side === 'ally' ? 'ally' : 'enemy', name: alone ? enemy.name : `${enemy.name} ${++next}`, color: colorId(color || enemy.color), ac: enemy.ac ?? null, hp, max: hp,
       mod: enemy.mod ?? 0, attacks: enemy.attacks || '', text: enemy.text || '', ref: enemy.id || '', cr: crText(enemy.cr), uses: defs.map((u) => ({ ...u, id: rid(), used: 0 })) }));
   }
   say(s, `${n === 1 ? s.combatants[s.combatants.length - 1].name : `${n} ${enemy.name}s`} join${n === 1 ? 's' : ''} the fight`);
@@ -292,7 +292,7 @@ export function recolorCombatant(state, id, color) { const s = clone(state), x =
 // ── initiative ──────────────────────────────────────────────────────
 
 export const slotKeyOf = (state, x) => (x.group && state.groups.some((g) => g.id === x.group) ? `g:${x.group}` : `c:${x.id}`);
-export const isDown = (x) => x.kind === 'enemy' && x.hp != null && x.hp <= 0;
+export const isDown = (x) => (x.kind === 'enemy' || x.kind === 'ally') && x.hp != null && x.hp <= 0;
 // At 0 hit points: an enemy is down for good, a player is unconscious and makes death saves.
 export const isOut = (x) => x.hp != null && x.hp <= 0;
 
@@ -478,7 +478,7 @@ export function hit(state, id, delta) {
     x.temp -= soak;
     x.hp = Math.max(0, x.hp - (-d - soak));
     say(s, `${x.name} takes ${-d}${soak ? ` (${soak} soaked by temporary hit points)` : ''}`);
-    if (before > 0 && x.hp === 0) say(s, x.kind === 'enemy' ? `${x.name} goes down` : `${x.name} drops to 0 hit points`);
+    if (before > 0 && x.hp === 0) say(s, x.kind === 'player' ? `${x.name} drops to 0 hit points` : `${x.name} goes down`);
     // hit while already at 0: a failed death save (a stable one starts again)
     if (before === 0 && x.hp === 0 && x.saves.on && -d - soak > 0 && dying(x) !== 'dead') {
       if (dying(x) === 'stable') { x.saves.ok = 0; x.saves.bad = 0; }
@@ -635,13 +635,13 @@ export function setShare(state, { on, health } = {}) { const s = clone(state); i
 // ── saved fights ────────────────────────────────────────────────────
 // Keep the enemies of a fight (and how they are grouped) under a name, to bring back another time. Hit points are full again.
 export function encounterFrom(state, name) {
-  const s = clone(state), n = text(name, 60), enemies = s.combatants.filter((x) => x.kind === 'enemy');
+  const s = clone(state), n = text(name, 60), enemies = s.combatants.filter((x) => x.kind !== 'player');   // enemies and allies
   const players = s.combatants.filter((x) => x.kind === 'player').map((x) => x.name);
   if (!n) return { error: 'Give the fight a name.' };
   if (!enemies.length && !players.length) return { error: 'There is nobody in the fight to save. Add players and enemies first.' };
   const usedGroups = s.groups.filter((g) => enemies.some((x) => x.group === g.id));
   return { name: n, players, groups: usedGroups.map((g) => ({ id: g.id, name: g.name, color: g.color })),
-    items: enemies.map((x) => ({ name: x.name, color: x.color, ac: x.ac, hp: x.max ?? x.hp, mod: x.mod, attacks: x.attacks, text: x.text, cr: x.cr, hpDice: '', group: x.group,
+    items: enemies.map((x) => ({ side: x.kind === 'ally' ? 'ally' : 'enemy', name: x.name, color: x.color, ac: x.ac, hp: x.max ?? x.hp, mod: x.mod, attacks: x.attacks, text: x.text, cr: x.cr, hpDice: '', group: x.group,
       uses: x.uses.map((u) => ({ name: u.name, max: u.max, recharge: u.recharge, reset: u.reset })) })) };
 }
 export function normalizeEncounter(raw) {
@@ -650,7 +650,7 @@ export function normalizeEncounter(raw) {
   const groups = (Array.isArray(e.groups) ? e.groups : []).filter((g) => g && g.id && !gids.has(String(g.id)) && gids.add(String(g.id))).slice(0, 30)
     .map((g) => ({ id: String(g.id), name: text(g.name, 60) || 'Group', color: colorId(g.color) }));
   const items = (Array.isArray(e.items) ? e.items : []).filter((x) => x && x.name).slice(0, 80).map((x) => ({
-    name: text(x.name, 80), color: colorId(x.color), ac: int(x.ac), hp: int(x.hp), mod: int(x.mod) ?? 0, attacks: text(x.attacks, 4000), text: text(x.text, 8000),
+    side: x.side === 'ally' ? 'ally' : 'enemy', name: text(x.name, 80), color: colorId(x.color), ac: int(x.ac), hp: int(x.hp), mod: int(x.mod) ?? 0, attacks: text(x.attacks, 4000), text: text(x.text, 8000),
     cr: crText(x.cr), hpDice: diceText(x.hpDice), group: x.group && gids.has(String(x.group)) ? String(x.group) : null,
     uses: normUses(x.uses).map(({ name, max, recharge, reset }) => ({ name, max, recharge, reset })) }));
   const seenPlayers = new Set();
@@ -663,10 +663,10 @@ export function loadEncounter(state, enc, { rollHp = false, rng = Math.random } 
   let s = clone(state);
   const mapped = new Map();     // index in the saved fight -> id in this one
   const bases = [];
-  e.items.forEach((it, i) => { const b = baseName(it.name); let row = bases.find((r) => r.base === b); if (!row) bases.push(row = { base: b, at: [] }); row.at.push(i); });
+  e.items.forEach((it, i) => { const b = baseName(it.name); let row = bases.find((r) => r.base === b && r.side === it.side); if (!row) bases.push(row = { base: b, side: it.side, at: [] }); row.at.push(i); });
   for (const row of bases) {
     const first = e.items[row.at[0]];
-    const r = addEnemies(s, { ...first, name: row.base }, row.at.length, { rollHp, rng });
+    const r = addEnemies(s, { ...first, name: row.base }, row.at.length, { rollHp, rng, side: row.side });
     s = r.state;
     row.at.forEach((i, k) => mapped.set(i, r.ids[k]));
   }
@@ -688,11 +688,12 @@ export const encounterSetPlayers = (enc, names) => ({ ...normalizeEncounter(enc)
 export const encounterRename = (enc, name) => ({ ...normalizeEncounter(enc), name: text(name, 60) || normalizeEncounter(enc).name });
 const pruneGroups = (e) => { const used = new Set(e.items.map((i) => i.group).filter(Boolean)); return { ...e, groups: e.groups.filter((g) => used.has(g.id)) }; };
 
-// Put copies of an enemy in. Several are numbered, carrying on from any already there; as a group they share one initiative.
-export function encounterAddEnemy(enc, enemy, count = 1, { asGroup = false, groupName = '' } = {}) {
-  const e = normalizeEncounter(enc), n = clamp(Math.floor(Number(count)) || 1, 1, 40), name = text(enemy?.name, 80);
+// Put copies of a creature in, on the enemies' side or the players' (side: 'enemy' or 'ally'). Several are numbered, carrying on from any
+// already there on that side; as a group they share one initiative.
+export function encounterAddEnemy(enc, enemy, count = 1, { asGroup = false, groupName = '', side = 'enemy' } = {}) {
+  const e = normalizeEncounter(enc), n = clamp(Math.floor(Number(count)) || 1, 1, 40), name = text(enemy?.name, 80), sd = side === 'ally' ? 'ally' : 'enemy';
   if (!name) return e;
-  const taken = e.items.filter((i) => baseName(i.name) === name).map((i) => Number((i.name.match(/\s(\d+)$/) || [])[1]) || 1);
+  const taken = e.items.filter((i) => i.side === sd && baseName(i.name) === name).map((i) => Number((i.name.match(/\s(\d+)$/) || [])[1]) || 1);
   let next = Math.max(0, ...taken);
   const alone = n === 1 && !taken.length;
   const uses = Array.isArray(enemy.uses) && enemy.uses.length ? normUses(enemy.uses) : findUses(enemy.attacks, enemy.text);
@@ -701,14 +702,14 @@ export function encounterAddEnemy(enc, enemy, count = 1, { asGroup = false, grou
   if (asGroup && n > 1) { gid = rid(); groups.push({ id: gid, name: text(groupName, 60) || `${name}s`, color: colorId(enemy.color) }); }
   const items = [...e.items];
   for (let i = 0; i < n; i++) {
-    items.push({ name: alone ? name : `${name} ${++next}`, color: colorId(enemy.color), ac: int(enemy.ac), hp: int(enemy.hp), mod: int(enemy.mod) ?? 0, attacks: text(enemy.attacks, 4000), text: text(enemy.text, 8000),
+    items.push({ side: sd, name: alone ? name : `${name} ${++next}`, color: colorId(enemy.color), ac: int(enemy.ac), hp: int(enemy.hp), mod: int(enemy.mod) ?? 0, attacks: text(enemy.attacks, 4000), text: text(enemy.text, 8000),
       cr: crText(enemy.cr), hpDice: diceText(enemy.hpDice), group: gid, uses: uses.map(({ name: un, max, recharge, reset }) => ({ name: un, max, recharge, reset })) });
   }
   return normalizeEncounter({ ...e, groups, items });
 }
-// One more (+1) or one fewer (-1) of an enemy already in the fight; none left takes it out.
-export function encounterAdjust(enc, base, delta) {
-  const e = normalizeEncounter(enc), at = e.items.map((i, k) => (baseName(i.name) === base ? k : -1)).filter((k) => k >= 0);
+// One more (+1) or one fewer (-1) of a creature already in the fight; none left takes it out.
+export function encounterAdjust(enc, base, delta, side = 'enemy') {
+  const e = normalizeEncounter(enc), sd = side === 'ally' ? 'ally' : 'enemy', at = e.items.map((i, k) => (i.side === sd && baseName(i.name) === base ? k : -1)).filter((k) => k >= 0);
   if (!at.length) return e;
   if (delta > 0) {
     if (e.items.length >= 80) return e;
@@ -719,22 +720,23 @@ export function encounterAdjust(enc, base, delta) {
   const gone = at[at.length - 1];
   return pruneGroups(normalizeEncounter({ ...e, items: e.items.filter((_, k) => k !== gone) }));
 }
-export const encounterRemove = (enc, base) => { const e = normalizeEncounter(enc); return pruneGroups(normalizeEncounter({ ...e, items: e.items.filter((i) => baseName(i.name) !== base) })); };
-// What is in it, one line for each kind of enemy: how many, whether they are a group, and the experience they are worth.
+export const encounterRemove = (enc, base, side = 'enemy') => { const e = normalizeEncounter(enc), sd = side === 'ally' ? 'ally' : 'enemy'; return pruneGroups(normalizeEncounter({ ...e, items: e.items.filter((i) => !(i.side === sd && baseName(i.name) === base)) })); };
+// What is in it, one line for each kind of creature on each side: how many, whether they are a group, and the experience they are worth
+// (allies are worth none: only the enemies count).
 export function encounterSummary(enc) {
   const e = normalizeEncounter(enc), rows = [];
   for (const i of e.items) {
     const base = baseName(i.name);
-    let row = rows.find((r) => r.base === base);
-    if (!row) rows.push(row = { base, count: 0, color: i.color, cr: i.cr, xp: 0, group: (e.groups.find((g) => g.id === i.group) || {}).name || '' });
-    row.count++; row.xp += xpOf(i.cr) || 0;
+    let row = rows.find((r) => r.base === base && r.side === i.side);
+    if (!row) rows.push(row = { base, side: i.side, count: 0, color: i.color, cr: i.cr, xp: 0, group: (e.groups.find((g) => g.id === i.group) || {}).name || '' });
+    row.count++; if (i.side === 'enemy') row.xp += xpOf(i.cr) || 0;
   }
   return rows;
 }
-export const encounterXp = (enc) => normalizeEncounter(enc).items.reduce((t, i) => t + (xpOf(i.cr) || 0), 0);
-// How hard it is for this many players of this level, or null until both are known and some enemy has a challenge rating.
+export const encounterXp = (enc) => normalizeEncounter(enc).items.filter((i) => i.side === 'enemy').reduce((t, i) => t + (xpOf(i.cr) || 0), 0);
+// How hard it is for this many players of this level (the enemies only: allies are not counted), or null until both are known and some enemy has a challenge rating.
 export function encounterDifficulty(enc, { level, players } = {}) {
-  const e = normalizeEncounter(enc), rated = e.items.filter((i) => xpOf(i.cr) != null), lv = int(level), n = int(players);
+  const e = normalizeEncounter(enc), rated = e.items.filter((i) => i.side === 'enemy' && xpOf(i.cr) != null), lv = int(level), n = int(players);
   if (!lv || !THRESHOLDS[lv] || !n || n < 1 || !rated.length) return null;
   const xp = rated.reduce((t, i) => t + xpOf(i.cr), 0), mult = multiplierFor(rated.length, n), adjusted = Math.floor(xp * mult);
   const [easy, medium, hard, deadly] = THRESHOLDS[lv].map((k) => k * n);
@@ -762,9 +764,9 @@ export function publicView(state) {
     const seen = sl.members.filter((x) => !x.hidden);
     if (!seen.length) continue;
     const conds = (list) => list.flatMap((x) => x.conds.map((c) => c.name)).filter((v, i, a) => a.indexOf(v) === i);
-    const row = { name: slotLabel(sl), kind: sl.members.some((x) => x.kind === 'player') ? 'player' : 'enemy', color: sl.group ? sl.group.color : sl.members[0].color, init: sl.init, current: s.turn === sl.key,
+    const row = { name: slotLabel(sl), kind: sl.members.some((x) => x.kind === 'player') ? 'player' : sl.members.every((x) => x.kind === 'ally') ? 'ally' : 'enemy', color: sl.group ? sl.group.color : sl.members[0].color, init: sl.init, current: s.turn === sl.key,
       count: sl.group ? seen.length : 0, down: seen.every(isDown), conds: conds(seen) };
-    if (row.kind === 'enemy' && s.showHealth) {
+    if (row.kind !== 'player' && s.showHealth) {
       row.health = sl.group ? `${seen.filter((x) => !isDown(x)).length} of ${seen.length} standing` : healthWord(seen[0]);
     } else if (row.kind === 'player' && seen.length === 1 && isOut(seen[0])) row.health = 'Down';
     order.push(row);

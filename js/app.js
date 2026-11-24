@@ -4956,7 +4956,7 @@ const CB = {
   undo: [], cond: null, useForm: null, optsOpen: false, published: null, lastTurn: null, turnStart: Date.now(), keys: false, seen: false,
   rollHp: lsGet('atlas-combat-rollhp') === '1', timerOn: lsGet('atlas-combat-timer') === '1',
   timerSecs: Math.max(5, Math.min(600, Number(lsGet('atlas-combat-secs')) || 60)),
-  prep: null, prepStatus: '✓ Saved', mineOpen: lsGet('atlas-combat-mine-open') !== '0',
+  prep: null, prepStatus: '✓ Saved', addSide: lsGet('atlas-combat-side') === 'ally' ? 'ally' : 'enemy', mineOpen: lsGet('atlas-combat-mine-open') !== '0',
 };
 const CB_OPEN_KEY = 'atlas-combat-open';
 const trackerMode = () => new URLSearchParams(location.search).has('tracker');
@@ -5099,7 +5099,7 @@ function combatHead() {
   return h('header', { class: 'cb-head' },
     h('div', { class: 'cb-title' }, h('strong', { text: 'Combat' }), S.combat.started ? h('span', { class: 'cb-live-tag', text: `Round ${S.combat.round}` }) : null,
       S.combat.started && S.combat.share ? h('span', { class: 'cb-share-tag', id: 'cbShareTag', title: 'The players can see the turn order', text: 'players can see' }) : null),
-    h('div', { class: 'cb-tabs' }, tab('fight', 'Fight'), tab('library', 'Enemies'), tab('saved', 'Prep'), tab('maps', 'Maps'), tab('log', 'Log')),
+    h('div', { class: 'cb-tabs' }, tab('fight', 'Fight'), tab('library', 'Creatures'), tab('saved', 'Prep'), tab('maps', 'Maps'), tab('log', 'Log')),
     trackerMode() ? null : h('button', { class: 'icon-btn small', id: 'cbPop', type: 'button', title: 'Open the tracker in a window of its own, for a second screen', 'aria-label': 'Open in its own window', onclick: popOutCombat }, h('span', { text: '⧉' })),
     trackerMode() ? null : h('button', { class: 'icon-btn small', id: 'cbClose', type: 'button', title: 'Put the tracker away (the fight is kept)', 'aria-label': 'Close the tracker', onclick: closeCombat },
       h('span', { text: '✕' })));
@@ -5163,7 +5163,7 @@ function roundBar(s, order) {
       h('div', { class: 'cb-round-top' }, h('div', { class: 'cb-state', text: 'Getting ready' }),
         h('small', { text: missing.length ? `No initiative yet: ${missing.join(', ')}` : order.length ? 'Everyone has an initiative.' : '' })),
       h('div', { class: 'row' },
-        h('button', { class: 'btn small', id: 'cbRoll', type: 'button', text: 'Roll initiative for enemies', disabled: !s.combatants.some((x) => x.kind === 'enemy'), onclick: rollMissing }),
+        h('button', { class: 'btn small', id: 'cbRoll', type: 'button', text: s.combatants.some((x) => x.kind === 'ally') ? 'Roll initiative for enemies and allies' : 'Roll initiative for enemies', disabled: !s.combatants.some((x) => x.kind !== 'player'), onclick: rollMissing }),
         h('button', { class: 'btn small gold', id: 'cbStart', type: 'button', text: 'Start combat', onclick: startFight }),
                 undoBtn()),
       h('div', { class: 'row cb-askrow' },
@@ -5184,7 +5184,7 @@ function roundBar(s, order) {
       h('button', { class: 'btn small ghost', id: 'cbEnd', type: 'button', text: 'End combat', onclick: endFight }),
       undoBtn()),
     missing.length ? h('div', { class: 'row cb-late' }, h('small', { text: `No initiative yet: ${missing.join(', ')}` }),
-      h('button', { class: 'btn small ghost', id: 'cbRollLate', type: 'button', text: 'Roll for the enemies', onclick: rollMissing })) : null);
+      h('button', { class: 'btn small ghost', id: 'cbRollLate', type: 'button', text: s.combatants.some((x) => x.kind === 'ally') ? 'Roll for enemies and allies' : 'Roll for the enemies', onclick: rollMissing })) : null);
 }
 function startFight() {
   const r = CD.start(S.combat);
@@ -5323,7 +5323,7 @@ function savesLine(x) {
     h('span', { class: 'cb-pips ok', title: 'Successes' }, ...[1, 2, 3].map((i) => pip('ok', i))),
     h('span', { class: 'cb-pips bad', title: 'Failures' }, ...[1, 2, 3].map((i) => pip('bad', i))),
     x.saves.ok || x.saves.bad ? h('button', { class: 'linklike', type: 'button', text: 'clear', onclick: () => saveCombat(CD.setSaves(S.combat, x.id, { ok: 0, bad: 0 })) }) : null,
-    x.kind === 'enemy' ? h('button', { class: 'linklike', type: 'button', text: 'turn off', onclick: () => saveCombat(CD.setSaves(S.combat, x.id, { on: false, ok: 0, bad: 0 })) }) : null);
+    x.kind !== 'player' ? h('button', { class: 'linklike', type: 'button', text: 'turn off', onclick: () => saveCombat(CD.setSaves(S.combat, x.id, { on: false, ok: 0, bad: 0 })) }) : null);
 }
 
 // Abilities with limited uses: legendary actions, "3/Day", and anything that recharges.
@@ -5380,12 +5380,13 @@ function memberRow(x, { slot, inGroup, cur } = {}) {
   temp.addEventListener('change', () => saveCombat(CD.setTemp(S.combat, x.id, temp.value)));
   const pick = h('input', { type: 'checkbox', class: 'cb-pick', checked: CB.sel.has(x.id), 'aria-label': `Pick ${x.name} to group`,
     onchange: (e) => { if (e.target.checked) CB.sel.add(x.id); else CB.sel.delete(x.id); renderCombat(); } });
-  return h('div', { class: `cb-row${cur ? ' current' : ''}${down ? ' down' : ''}${ko ? ' ko' : ''}${x.kind === 'player' ? ' player' : ''}${inGroup ? ' ingroup' : ''}${dy === 'dead' ? ' down' : ''}`, style: `--c:${hex}`, 'data-id': x.id },
+  return h('div', { class: `cb-row${cur ? ' current' : ''}${down ? ' down' : ''}${ko ? ' ko' : ''}${x.kind === 'player' ? ' player' : ''}${x.kind === 'ally' ? ' ally' : ''}${inGroup ? ' ingroup' : ''}${dy === 'dead' ? ' down' : ''}`, style: `--c:${hex}`, 'data-id': x.id },
     h('div', { class: 'cb-line1' },
       inGroup ? null : pick,
       cur && !inGroup ? h('span', { class: 'cb-mark', text: '▶' }) : null,
       h('button', { class: 'cb-name linklike', type: 'button', title: 'Rename', text: x.name, onclick: () => { const n = prompt('Name', x.name); if (n?.trim()) saveCombat(CD.renameCombatant(S.combat, x.id, n)); } }),
       x.kind === 'player' ? h('span', { class: 'cb-chip pc', text: 'Player' }) : null,
+      x.kind === 'ally' ? h('span', { class: 'cb-chip ally', title: 'Fights on the players’ side. You run it.', text: 'Ally' }) : null,
       down || ko ? h('span', { class: 'cb-chip down', text: 'Down' }) : null,
       dy ? h('span', { class: `cb-chip ${dy === 'dead' ? 'down' : dy === 'stable' ? 'ok' : 'dying'}`, text: dy === 'dead' ? 'Dead' : dy === 'stable' ? 'Stable' : 'Dying' }) : null,
       fight.share && x.hidden ? h('span', { class: 'cb-chip hid', title: 'The players cannot see this one', text: 'Hidden' }) : null,
@@ -5406,7 +5407,7 @@ function memberRow(x, { slot, inGroup, cur } = {}) {
     h('div', { class: 'cb-line3' },
       detail ? h('button', { class: 'linklike', type: 'button', text: open ? '▾ attacks and notes' : '▸ attacks and notes', onclick: () => { if (open) CB.expanded.delete(x.id); else CB.expanded.add(x.id); renderCombat(); } }) : null,
       h('button', { class: 'cb-dot', type: 'button', title: 'Colour', 'aria-label': `Colour of ${x.name}`, onclick: () => { CB.picker = CB.picker === x.id ? null : x.id; renderCombat(); } }),
-      x.kind === 'enemy' && !x.saves.on ? h('button', { class: 'linklike cb-dsave', type: 'button', text: 'death saves', title: 'Keep death saves for this one', onclick: () => saveCombat(CD.setSaves(S.combat, x.id, { on: true })) }) : null,
+      x.kind !== 'player' && !x.saves.on ? h('button', { class: 'linklike cb-dsave', type: 'button', text: 'death saves', title: 'Keep death saves for this one', onclick: () => saveCombat(CD.setSaves(S.combat, x.id, { on: true })) }) : null,
       h('button', { class: 'linklike cb-adduse', type: 'button', text: '+ ability', title: 'Legendary actions, uses per day, or something that recharges', onclick: () => { CB.useForm = CB.useForm === x.id ? null : x.id; renderCombat(); } }),
       fight.share ? h('button', { class: 'linklike cb-vis', type: 'button', text: x.hidden ? 'show to players' : 'hide from players', title: x.hidden ? 'Put them back on the players’ turn order' : 'Keep them off the players’ turn order', onclick: () => saveCombat(CD.setHidden(S.combat, x.id, !x.hidden)) }) : null,
       inGroup ? h('button', { class: 'linklike', type: 'button', text: 'leave group', onclick: () => saveCombat(CD.removeFromGroup(S.combat, x.id)) }) : null,
@@ -5426,17 +5427,17 @@ function enemyBrowser({ manage, onAdd } = {}) {
   const fill = () => {
     const q = CB.query.trim().toLowerCase();
     const own = S.enemies.filter((e) => !q || e.name.toLowerCase().includes(q));
-    mine.replaceChildren(...(own.length ? own.map((e) => libraryRow(e, { manage, onAdd })) : [note(S.enemies.length ? 'None of yours has that name.' : 'Your own list is empty. Make an enemy, paste in a stat block, or copy a starter monster from below.')]));
+    mine.replaceChildren(...(own.length ? own.map((e) => libraryRow(e, { manage, onAdd })) : [note(S.enemies.length ? 'None of yours has that name.' : 'Your own list is empty. Make a creature, paste in a stat block, or copy a starter monster from below.')]));
     const found = BD.findMonsters(CB.query);
     starters.replaceChildren(...(found.length ? found.map((m) => libraryRow(m, { starter: true, onAdd })) : [note('No starter monster has that name.')]));
   };
-  const search = h('input', { type: 'search', id: 'cbSearch', class: 'cb-search', placeholder: 'Find an enemy…', value: CB.query, 'aria-label': 'Find an enemy' });
+  const search = h('input', { type: 'search', id: 'cbSearch', class: 'cb-search', placeholder: 'Find a creature…', value: CB.query, 'aria-label': 'Find a creature' });
   search.addEventListener('input', () => { CB.query = search.value; fill(); });
   const details = h('details', { class: 'cb-starter', id: 'cbStarter', open: CB.starterOpen ?? !S.enemies.length },
     h('summary', { text: `Starter monsters (${BD.BESTIARY.length}), weakest first` }), starters, h('p', { class: 'cb-srd', text: BD.SRD_NOTICE }));
   details.addEventListener('toggle', () => { CB.starterOpen = details.open; });
   const mineBox = h('details', { class: 'cb-starter cb-mine', id: 'cbMineBox', open: CB.mineOpen },
-    h('summary', { text: `Your enemies (${S.enemies.length})` }), mine);
+    h('summary', { text: `Your creatures (${S.enemies.length})` }), mine);
   mineBox.addEventListener('toggle', () => { CB.mineOpen = mineBox.open; lsSet('atlas-combat-mine-open', mineBox.open ? '1' : '0'); });
   fill();
   return [search, mineBox, details];
@@ -5466,7 +5467,7 @@ function libraryRow(e, { manage, starter, onAdd } = {}) {
     h('div', { class: 'cb-lib-main' }, h('b', { class: 'cb-name', text: e.name }), h('small', { text: stats })),
     onAdd ? h('div', { class: 'cb-lib-add' }, count,
       h('label', { class: 'cb-grp', title: 'They share one initiative and one turn' }, grp, ' group'),
-      h('button', { class: 'btn small cb-add-btn', type: 'button', text: 'Add', onclick: add })) : null,
+      h('button', { class: 'btn small cb-add-btn', type: 'button', text: CB.addSide === 'ally' ? 'Add ally' : 'Add', onclick: add })) : null,
     starter ? h('div', { class: 'cb-lib-manage' }, h('small', { class: 'cb-kind', text: e.type }),
       h('button', { class: 'linklike cb-copy', type: 'button', text: 'copy to my list', title: 'Keep it on your own list, to change however you like', onclick: () => copyStarter(e) })) : null,
     manage ? h('div', { class: 'cb-lib-manage' },
@@ -5480,7 +5481,7 @@ function libraryRow(e, { manage, starter, onAdd } = {}) {
 // ── the enemy list ──────────────────────────────────────────────────
 function libraryView() {
   return h('div', { class: 'cb-library' },
-    h('div', { class: 'row' }, h('button', { class: 'btn small', id: 'enNew', type: 'button', text: '+ New enemy', onclick: () => { CB.tab = 'enemy'; CB.edit = 'new'; renderCombat(); } })),
+    h('div', { class: 'row' }, h('button', { class: 'btn small', id: 'enNew', type: 'button', text: '+ New creature', onclick: () => { CB.tab = 'enemy'; CB.edit = 'new'; renderCombat(); } })),
     ...enemyBrowser({ manage: true }));
 }
 
@@ -5523,7 +5524,7 @@ function enemyEditView() {
     catch (err) { toast('Could not save: ' + err.message); }
   };
   return h('form', { class: 'editor cb-edit', onsubmit: (ev) => { ev.preventDefault(); save(); } },
-    h('h2', { class: 'codex-title', text: isNew ? 'New enemy' : 'Edit enemy' }),
+    h('h2', { class: 'codex-title', text: isNew ? 'New creature' : 'Edit creature' }),
     field('Paste a stat block (optional)', f.paste, 'It fills in what it can find. You can fix anything after.'),
     h('button', { class: 'btn small ghost', id: 'enFill', type: 'button', text: 'Fill in from the text', onclick: fillFromText }),
     field('Name', f.name),
@@ -5564,18 +5565,19 @@ async function newPrep() {
 }
 // Put a prepared fight in the Fight tab, in place of whatever is there.
 function runPrepared(enc) {
-  const s = S.combat, hasEnemies = s.combatants.some((x) => x.kind === 'enemy');
+  const s = S.combat, hasEnemies = s.combatants.some((x) => x.kind !== 'player');
   if (hasEnemies && !confirm(s.started ? `A fight is running (round ${s.round}). End it and run “${enc.name}” instead?` : `Replace what is in the Fight tab with “${enc.name}”?`)) return;
   const next = CD.runEncounter(s, enc, { rollHp: CB.rollHp });
   saveCombat(next, []);
   CB.tab = 'fight'; renderCombat();
-  const dice = CB.rollHp && next.combatants.some((x) => x.kind === 'enemy') && enc.items.some((i) => i.hpDice);
-  toast(dice ? `Hit points rolled: ${next.combatants.filter((x) => x.kind === 'enemy').map((x) => x.hp).join(', ')}.` : `“${enc.name}” is ready to run.`);
+  const dice = CB.rollHp && next.combatants.some((x) => x.kind !== 'player') && enc.items.some((i) => i.hpDice);
+  toast(dice ? `Hit points rolled: ${next.combatants.filter((x) => x.kind !== 'player').map((x) => x.hp).join(', ')}.` : `“${enc.name}” is ready to run.`);
 }
 const encLine = (enc) => {
   const rows = CD.encounterSummary(enc), xp = CD.encounterXp(enc), pl = enc.players?.length || 0;
-  const body = rows.length ? `${rows.map((r) => (r.count > 1 ? `${r.count} ${r.base}` : r.base)).join(', ')}${xp ? ` · ${xp} XP` : ''}` : 'No enemies yet';
-  return `${body} · ${pl} player${pl === 1 ? '' : 's'}`;
+  const foes = rows.filter((r) => r.side === 'enemy'), al = rows.filter((r) => r.side === 'ally').reduce((t, r) => t + r.count, 0);
+  const body = foes.length ? `${foes.map((r) => (r.count > 1 ? `${r.count} ${r.base}` : r.base)).join(', ')}${xp ? ` · ${xp} XP` : ''}` : 'No enemies yet';
+  return `${body} · ${pl} player${pl === 1 ? '' : 's'}${al ? ` · ${al} ${al === 1 ? 'ally' : 'allies'}` : ''}`;
 };
 const deletePrep = async (enc) => {
   if (!confirm(`Delete “${enc.name}”? This cannot be undone.`)) return;
@@ -5596,7 +5598,7 @@ function prepList() {
   const row = (enc) => h('div', { class: 'cb-lib cb-saved', 'data-id': enc.id, 'data-name': enc.name },
     h('div', { class: 'cb-lib-main' }, h('b', { class: 'cb-name', text: enc.name }), running === enc.id ? h('span', { class: 'cb-chip pc', text: 'In the Fight tab' }) : null, h('small', { text: encLine(enc) })),
     h('div', { class: 'cb-lib-add' },
-      h('button', { class: 'btn small cb-open', type: 'button', text: 'Open', title: 'Change its players and enemies', onclick: () => { CB.prep = enc.id; CB.prepStatus = '✓ Saved'; renderCombat(); } }),
+      h('button', { class: 'btn small cb-open', type: 'button', text: 'Open', title: 'Change its players, allies and enemies', onclick: () => { CB.prep = enc.id; CB.prepStatus = '✓ Saved'; renderCombat(); } }),
       h('button', { class: 'btn small gold cb-run', type: 'button', text: 'Run', title: 'Put it in the Fight tab and run it', onclick: () => runPrepared(enc) })),
     h('div', { class: 'cb-lib-manage' }, h('button', { class: 'linklike cb-del', type: 'button', text: 'delete', onclick: () => deletePrep(enc) })));
   return h('div', { class: 'cb-saved-view cb-prep' },
@@ -5611,10 +5613,11 @@ function prepBuilder(enc) {
   const name = h('input', { type: 'text', id: 'pvName', maxlength: 60, value: enc.name, 'aria-label': 'Name of the fight' });
   name.addEventListener('change', () => { if (name.value.trim()) savePrep(CD.encounterRename(cur(), name.value), enc.id); else name.value = cur().name; });
   const rows = CD.encounterSummary(enc), xp = CD.encounterXp(enc);
+  const foes = rows.filter((r) => r.side === 'enemy'), friends = rows.filter((r) => r.side === 'ally');
   const d = CD.encounterDifficulty(enc, { level: S.combat.level, players: enc.players.length });
-  const verdict = !rows.length ? null : h('p', { class: 'cb-xp', id: 'pvXp' },
+  const verdict = !foes.length ? null : h('p', { class: 'cb-xp', id: 'pvXp' },
     ...(d ? [h('b', { class: `cb-diff ${d.label.toLowerCase()}`, text: d.label }), ` for ${d.players} level ${d.level} player${d.players === 1 ? '' : 's'}: ${d.xp} XP${d.adjusted !== d.xp ? `, ${d.adjusted} for their numbers` : ''}.`]
-      : [xp ? `${xp} XP. ` : 'No challenge ratings to add up. ', S.combat.level ? 'Add players to see how hard it is.' : 'Set the party level (Fight tab, Table options) to see how hard it is.']));
+      : [xp ? `${xp} XP. ` : 'No challenge ratings to add up. ', S.combat.level ? 'Add players to see how hard it is.' : 'Set the party level (Fight tab, Table options) to see how hard it is.']), friends.length ? ' Allies are not counted.' : '');
 
   // players
   const taken = new Set(enc.players.map((n) => n.toLowerCase()));
@@ -5637,13 +5640,17 @@ function prepBuilder(enc) {
     h('div', { class: 'cb-addrow' }, other, h('button', { class: 'btn small ghost', id: 'pvAddOther', type: 'button', text: 'Add', onclick: () => addPlayer(other.value) })));
 
   // enemies
-  const line = (r) => h('div', { class: 'cb-prepline', 'data-base': r.base, style: `--c:${CD.colorHex(r.color)}` },
+  const line = (r) => h('div', { class: `cb-prepline${r.side === 'ally' ? ' ally' : ''}`, 'data-base': r.base, 'data-side': r.side, style: `--c:${CD.colorHex(r.color)}` },
     h('b', { class: 'cb-name', text: r.base }), h('span', { class: 'cb-count', text: `× ${r.count}` }), r.group ? h('small', { class: 'cb-grpname', text: `group: ${r.group}` }) : null,
     h('span', { class: 'cb-prepbtns' },
-      h('button', { class: 'cb-use-btn pv-less', type: 'button', title: 'One fewer', 'aria-label': `One fewer ${r.base}`, text: '−', onclick: () => savePrep(CD.encounterAdjust(cur(), r.base, -1), enc.id) }),
-      h('button', { class: 'cb-use-btn pv-more', type: 'button', title: 'One more', 'aria-label': `One more ${r.base}`, text: '+', onclick: () => savePrep(CD.encounterAdjust(cur(), r.base, 1), enc.id) }),
-      h('button', { class: 'linklike pv-remove', type: 'button', text: 'remove', onclick: () => savePrep(CD.encounterRemove(cur(), r.base), enc.id) })));
-  const add = (e, n, asGroup) => { savePrep(CD.encounterAddEnemy(cur(), e, n, { asGroup }), enc.id); toast(`${n} ${e.name}${n === 1 ? '' : 's'} added to “${cur().name}”.`); };
+      h('button', { class: 'cb-use-btn pv-less', type: 'button', title: 'One fewer', 'aria-label': `One fewer ${r.base}`, text: '−', onclick: () => savePrep(CD.encounterAdjust(cur(), r.base, -1, r.side), enc.id) }),
+      h('button', { class: 'cb-use-btn pv-more', type: 'button', title: 'One more', 'aria-label': `One more ${r.base}`, text: '+', onclick: () => savePrep(CD.encounterAdjust(cur(), r.base, 1, r.side), enc.id) }),
+      h('button', { class: 'linklike pv-remove', type: 'button', text: 'remove', onclick: () => savePrep(CD.encounterRemove(cur(), r.base, r.side), enc.id) })));
+  const add = (e, n, asGroup) => { const side = CB.addSide; savePrep(CD.encounterAddEnemy(cur(), e, n, { asGroup, side }), enc.id); toast(`${n} ${e.name}${n === 1 ? '' : 's'} added to “${cur().name}”${side === 'ally' ? ' as allies' : ''}.`); };
+  const sideBtn = (v, label, title) => h('button', { class: `btn small${CB.addSide === v ? ' on' : ' ghost'}`, id: `pvSide-${v}`, type: 'button', 'aria-pressed': String(CB.addSide === v), title, text: label,
+    onclick: () => { CB.addSide = v; lsSet('atlas-combat-side', v); renderCombat(); } });
+  const sideSw = h('div', { class: 'cb-sideswitch', id: 'pvSide', role: 'group', 'aria-label': 'Add as' }, h('span', { text: 'Add as:' }),
+    sideBtn('enemy', 'Enemy', 'They fight the players'), sideBtn('ally', 'Ally', 'They fight on the players’ side. You run them.'));
   const f = {
     name: h('input', { type: 'text', id: 'qkName', maxlength: 80, placeholder: 'Name', 'aria-label': 'Name' }),
     ac: h('input', { type: 'number', id: 'qkAc', min: 0, max: 40, placeholder: 'AC', 'aria-label': 'Armor Class' }),
@@ -5651,7 +5658,7 @@ function prepBuilder(enc) {
     mod: h('input', { type: 'number', id: 'qkMod', placeholder: 'Init +', 'aria-label': 'Initiative bonus' }),
     n: h('input', { type: 'number', id: 'qkCount', min: 1, max: 40, value: 1, 'aria-label': 'How many' }),
   };
-  const quick = h('details', { class: 'cb-quick' }, h('summary', { text: 'Quick enemy (not saved to your list)' }),
+  const quick = h('details', { class: 'cb-quick' }, h('summary', { text: 'Quick creature (not saved to your list)' }),
     h('div', { class: 'cb-quickrow' }, f.name, f.ac, f.hp, f.mod, f.n,
       h('button', { class: 'btn small', id: 'qkAdd', type: 'button', text: 'Add', onclick: () => {
         const e = CD.enemyFrom({ name: f.name.value, ac: f.ac.value, hp: f.hp.value, mod: f.mod.value, color: 'grey' });
@@ -5672,8 +5679,10 @@ function prepBuilder(enc) {
       h('button', { class: 'linklike cb-del', id: 'pvDelete', type: 'button', text: 'delete', onclick: () => deletePrep(cur()) })),
     h('h4', { class: 'cb-sub', text: `Players (${enc.players.length})` }), players,
     h('h4', { class: 'cb-sub', text: 'Enemies in this fight' }),
-    rows.length ? h('div', { class: 'cb-preplist', id: 'pvList' }, ...rows.map(line)) : h('p', { class: 'muted', id: 'pvEmpty', text: 'No enemies yet. Add them from the lists below.' }),
-    h('h4', { class: 'cb-sub', text: 'Add enemies' }),
+    foes.length ? h('div', { class: 'cb-preplist', id: 'pvList' }, ...foes.map(line)) : h('p', { class: 'muted', id: 'pvEmpty', text: 'No enemies yet. Add them from the lists below.' }),
+    h('h4', { class: 'cb-sub', text: 'Allies in this fight' }),
+    friends.length ? h('div', { class: 'cb-preplist', id: 'pvAllies' }, ...friends.map(line)) : h('p', { class: 'muted', id: 'pvNoAllies', text: 'No allies. Guards, a captain, a hired sword, an animal: switch “Add as” to Ally and add them from the lists below. You run them; they fight on the players’ side.' }),
+    h('h4', { class: 'cb-sub', text: 'Add creatures' }), sideSw,
     ...enemyBrowser({ onAdd: add }), quick);
 }
 
@@ -5756,7 +5765,7 @@ function renderTurnBox() {
   const order = t.order || [], at = order.findIndex((r) => r.current);
   const next = at >= 0 ? [...order.slice(at + 1), ...order.slice(0, at)].find((r) => !r.down) : null;
   const cur = order[at];
-  const row = (r) => h('li', { class: `tb-row${r.current ? ' current' : ''}${r.down ? ' down' : ''}${r.kind === 'player' ? ' player' : ''}${isMe(r) ? ' me' : ''}`, style: `--c:${CD.colorHex(r.color)}` },
+  const row = (r) => h('li', { class: `tb-row${r.current ? ' current' : ''}${r.down ? ' down' : ''}${r.kind === 'player' ? ' player' : ''}${r.kind === 'ally' ? ' ally' : ''}${isMe(r) ? ' me' : ''}`, style: `--c:${CD.colorHex(r.color)}` },
     h('span', { class: 'tb-init', text: r.init ?? '' }),
     h('span', { class: 'tb-name', text: r.name }),
     r.count ? h('small', { class: 'tb-count', text: `× ${r.count}` }) : null,
@@ -6324,7 +6333,7 @@ function buildBar() {
   box.addEventListener('change', () => { BM.box = box.checked; });
   const tokOn = h('input', { type: 'checkbox', id: 'bvTokens' });
   tokOn.addEventListener('change', () => { const x = m(); if (x) setMap({ ...x, showTokens: tokOn.checked }, ['showTokens']); });
-  const addFight = b('bvAddFight', 'Add the fight', 'A token for every player and enemy in the tracker that has none yet', () => {
+  const addFight = b('bvAddFight', 'Add the fight', 'A token for every player, ally and enemy in the tracker that has none yet', () => {
     const x = m(); if (!x) return;
     const r = BT.addFromFight(x, S.combat);
     if (!r.added) { toast(S.combat.combatants.length ? 'Everyone in the fight already has a token.' : 'Nobody is in the fight yet.'); return; }

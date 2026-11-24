@@ -17,7 +17,7 @@ const num = (v, d = 0) => (Number.isFinite(Number(v)) && v !== null && v !== '' 
 const text = (v, n) => String(v ?? '').replace(/\r/g, '').trim().slice(0, n);
 const rid = () => Math.random().toString(36).slice(2, 10);
 const COLOR_IDS = new Set(CD.COLORS.map((c) => c.id));
-const KINDS = ['player', 'enemy', 'other'];
+const KINDS = ['player', 'ally', 'enemy', 'other'];
 
 export const rowsOf = (m) => clamp(Math.round(m.cols * m.ih / m.iw), 1, 300);
 
@@ -129,7 +129,7 @@ export function addFromFight(m, combat) {
   const linked = new Set(m.tokens.map((t) => t.cid).filter(Boolean));
   for (const x of (combat?.combatants || [])) {
     if (linked.has(x.id)) continue;
-    const r = addToken(map, { id: rid(), name: x.name, color: x.color, kind: x.kind === 'player' ? 'player' : 'enemy', cid: x.id, size: 1, on: !x.hidden });
+    const r = addToken(map, { id: rid(), name: x.name, color: x.color, kind: x.kind === 'player' ? 'player' : x.kind === 'ally' ? 'ally' : 'enemy', cid: x.id, size: 1, on: !x.hidden });
     if (r.token) { map = r.map; added++; }
   }
   return { map, added };
@@ -174,11 +174,11 @@ export function tokenStates(m, combat) {
   const bySlot = combat && combat.started ? (CD.slots(combat).find((sl) => sl.key === combat.turn) || null) : null;
   return m.tokens.map((t) => {
     const x = t.cid ? (combat?.combatants || []).find((c) => c.id === t.cid) : null;
-    const name = x ? x.name : t.name, color = x ? x.color : t.color, kind = x ? (x.kind === 'player' ? 'player' : 'enemy') : t.kind;
+    const name = x ? x.name : t.name, color = x ? x.color : t.color, kind = x ? (x.kind === 'player' ? 'player' : x.kind === 'ally' ? 'ally' : 'enemy') : t.kind;
     const { c, r } = cellOf(m, t.fx, t.fy), fogged = isFogged(m, c, r);
     const down = !!x && (CD.isDown(x) || (x.kind === 'player' && CD.isOut(x)));
     const current = !!x && !!bySlot && bySlot.members.some((mm) => mm.id === x.id);
-    const shown = m.showTokens && t.on && !(x && x.hidden) && !(kind !== 'player' && fogged);
+    const shown = m.showTokens && t.on && !(x && x.hidden) && !(kind !== 'player' && kind !== 'ally' && fogged);
     return { id: t.id, cid: t.cid, name, label: initials(name), color, hex: CD.colorHex(color), kind, fx: t.fx, fy: t.fy, size: t.size, on: t.on, linked: !!x, gone: !!t.cid && !x, down, current, fogged, shown };
   });
 }
