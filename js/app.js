@@ -5125,7 +5125,8 @@ function fightView() {
     h('span', {}, s.fight ? ['Running: ', h('b', { text: s.fight.name })] : 'No fight chosen'),
     h('span', { class: 'cb-running-btns' },
       h('button', { class: 'btn small ghost', id: 'cbClear', type: 'button', text: 'Clear', title: 'Empty the Fight tab. Your prepared fights are not changed.', onclick: clear }),
-      h('button', { class: 'linklike', id: 'cbChoose', type: 'button', text: 'choose another fight', onclick: choose }))));
+      h('button', { class: 'linklike', id: 'cbChoose', type: 'button', text: 'choose another fight', onclick: choose }),
+      h('button', { class: 'linklike', id: 'cbTv', type: 'button', text: 'TV window', title: 'A window for the TV: the turn order (and the map, if you put one on). Drag it onto the TV.', onclick: popOutTable }))));
   wrap.append(roundBar(s, order));
   if (CB.rolled.length) wrap.append(h('p', { class: 'cb-rolled', id: 'cbRolled', text: 'Rolled: ' + CB.rolled.map((r) => `${r.name} ${r.total} (${r.roll}${r.mod ? CD.modText(r.mod) : ''})`).join('; ') }));
   wrap.append(optionsBox());
@@ -5214,7 +5215,7 @@ function optionsBox() {
   const d = h('details', { class: 'cb-opts', id: 'cbOpts', open: CB.optsOpen },
     h('summary', { text: 'Table options' }),
     h('div', { class: 'cb-opts-body' },
-      box('cbShare', 'Show the players the turn order', s.share, (v) => saveCombat(CD.setShare(S.combat, { on: v })), { title: 'They see names, the order, whose turn it is and conditions. No armor, attacks or notes.' }),
+      box('cbShare', 'Show the players the turn order (their screens and the TV)', s.share, (v) => saveCombat(CD.setShare(S.combat, { on: v })), { title: 'They see names, the order, whose turn it is and conditions. No armor, attacks or notes.' }),
       box('cbShareHealth', 'with a word for each enemy’s health (Unhurt, Hurt, Bloodied, Down)', s.showHealth, (v) => saveCombat(CD.setShare(S.combat, { health: v })), { disabled: !s.share }),
       h('div', { class: 'cb-opt' }, h('span', { text: 'Party level' }), level, h('small', { text: 'for the difficulty estimate' })),
       box('cbRollHp', 'Roll each new enemy’s hit points from its hit dice', CB.rollHp, (v) => { CB.rollHp = v; lsSet('atlas-combat-rollhp', v ? '1' : '0'); }, { title: 'Where the enemy has hit dice. Otherwise it keeps its average.' }),
@@ -6001,7 +6002,7 @@ function onBattleMaps(list) {
   if (CB.open && CB.tab === 'maps') renderCombat(true);
 }
 function onTable(doc) {
-  S.table = doc ? { mapId: String(doc.mapId || ''), on: !!doc.on } : null;
+  S.table = doc ? { mapId: String(doc.mapId || ''), on: !!doc.on, order: doc.order !== false } : null;
   renderBattle();
   if (CB.open && CB.tab === 'maps') renderCombat(true);
 }
@@ -6018,6 +6019,8 @@ function popOutTable() {
   const w = window.open(`${location.pathname}?table=1`, 'atlas-table', 'popup=yes,width=1280,height=720');
   if (!w) toast('The browser blocked the new window. Allow pop-ups for this site and try again.');
 }
+const tvOrderOn = () => S.table?.order !== false;
+const setTvOrder = (on) => S.store.saveTabletop({ order: !!on }).catch((e) => toast('Could not do that: ' + e.message));
 const putOnTv = (id, on) => S.store.saveTabletop({ mapId: id, on }).catch((e) => toast('Could not do that: ' + e.message));
 
 // Shrink a battle map to a size a TV can use (2560 across at most), and tell how big it came out.
@@ -6047,8 +6050,10 @@ function mapsView() {
   wrap.append(h('p', { class: 'muted', text: 'Battle maps are kept apart from the atlas’s maps, and only you can see them. Put one on the TV with its fog and tokens; the players’ own screens never get it.' }));
   const live = liveMap();
   wrap.append(h('div', { class: 'row' },
-    h('button', { class: 'btn small', id: 'bmTable', type: 'button', text: 'Open the table window', title: 'A window with only the map, to drag onto the TV', onclick: popOutTable }),
+    h('button', { class: 'btn small', id: 'bmTable', type: 'button', text: 'Open the table window', title: 'A window for the TV: the map when there is one, and the turn order. Drag it onto the TV.', onclick: popOutTable }),
     live ? h('button', { class: 'btn small ghost', id: 'bmBlackout', type: 'button', text: 'Blank the TV', onclick: () => putOnTv(live.id, false) }) : null));
+  wrap.append(h('label', { class: 'cb-opt', title: 'While showing the players the turn order is on: the order, how hurt each creature is, and their conditions, down the side of the table window. It works with no map at all, for fights on the table with minis.' },
+    h('input', { type: 'checkbox', id: 'bmOrder', checked: tvOrderOn(), onchange: (e) => setTvOrder(e.target.checked) }), ' Turn order on the TV (when showing the players the turn order is on)'));
 
   const name = h('input', { type: 'text', id: 'bmName', maxlength: 80, placeholder: 'Name, e.g. The crypt, level 1', 'aria-label': 'Name of the map' });
   const file = h('input', { type: 'file', id: 'bmFile', accept: 'image/*', 'aria-label': 'The picture' });
@@ -6094,6 +6099,10 @@ function mapsView() {
 
 // ── the map itself, on the DM's screen and on the table's ──
 function renderBattle() {
+  renderBattleView();
+  if (tableMode()) renderTvOrder();
+}
+function renderBattleView() {
   const v = $('#battleView');
   if (!v) return;
   const tv = tableMode(), m = tv ? liveMap() : curMap();
@@ -6195,17 +6204,23 @@ function paintTokens() {
   E.frame.style.setProperty('--cell', `${E.frame.clientWidth / m.cols}px`);
   const states = BT.tokenStates(m, S.combat), list = tv ? states.filter((s) => s.shown) : states;
   const hitSet = new Set(BT.aoeHits(m, (!tv && BV.aoePrev) || m.aoe));
+  // The table only learns whose turn it is, how hurt things are and what conditions they have when the DM has switched on showing the players the turn order.
+  const share = !!(S.combat.share && S.combat.started), words = share && S.combat.showHealth;
+  const stat = (s) => {
+    const bits = [words && s.health ? s.health : '', ...s.conds].filter(Boolean);
+    return bits.length ? h('span', { class: `bv-stat${words && s.health ? ` hw-${s.health.toLowerCase().split(' ')[0]}` : ''}`, text: bits.join(' · ') }) : null;
+  };
   E.tokens.replaceChildren(...list.map((s) => h('div', {
-    class: `bv-token ${s.kind}${s.current ? ' current' : ''}${s.down ? ' down' : ''}${!s.shown ? ' off' : ''}${BM.sel === s.id ? ' sel' : ''}${s.gone ? ' gone' : ''}${hitSet.has(s.id) ? ' aoe-hit' : ''}`,
+    class: `bv-token ${s.kind}${s.current && (!tv || share) ? ' current' : ''}${s.down ? ' down' : ''}${!s.shown ? ' off' : ''}${BM.sel === s.id ? ' sel' : ''}${s.gone ? ' gone' : ''}${hitSet.has(s.id) ? ' aoe-hit' : ''}`,
     'data-id': s.id, 'data-name': s.name, style: `left:${s.fx * 100}%;top:${s.fy * 100}%;width:calc(var(--cell) * ${s.size});height:calc(var(--cell) * ${s.size});--c:${s.hex}`,
     title: tv ? '' : `${s.name}${s.shown ? '' : !m.showTokens ? ' (tokens are off)' : !s.on ? ' (switched off for the TV)' : ' (not shown on the TV: in the fog or hidden)'}${s.gone ? ' (no longer in the fight)' : ''}` },
-    h('span', { class: 'bv-lab', text: s.down ? '✕' : s.label }), h('span', { class: 'bv-cap', text: s.name }))));
+    h('span', { class: 'bv-lab', text: s.down ? '✕' : s.label }), h('span', { class: 'bv-cap', text: s.name }), tv && share ? stat(s) : null)));
 }
 function paintHud() {
   const E = BV.els;
   if (!tableMode()) { E.hud.hidden = true; return; }
   const c = S.combat, cur = c.started ? CD.slots(c).find((x) => x.key === c.turn) : null;
-  E.hud.hidden = !cur;
+  E.hud.hidden = !cur || !c.share || tvOrderOn();   // only while the DM has the players' turn order switched on, and not when the turn order panel says the same
   if (cur) E.hud.textContent = `Round ${c.round} · ${possessive(slotName(cur))} turn`;
 }
 
@@ -6316,6 +6331,29 @@ function wireAoe(frame) {
   frame.addEventListener('pointercancel', (e) => finish(e, false));
 }
 
+// ── the turn order on the TV ──
+// For fights with miniatures on the table, as well as for maps: with showing the players the turn order switched on, the table window lists
+// the order, a word for how hurt each creature is, and its conditions, in just what the players' own screens are shown. It sits beside
+// the map, or fills the window when there is no map on the TV.
+function renderTvOrder() {
+  const box = $('#tvOrder');
+  if (!box) return;
+  const view = CD.publicView(S.combat), show = isDM() && view.on && tvOrderOn();
+  document.body.classList.toggle('tv-order-on', show && !!liveMap());
+  box.classList.toggle('solo', show && !liveMap());
+  if (!show) { box.hidden = true; box.replaceChildren(); return; }
+  box.hidden = false;
+  const cur = view.order.find((r) => r.current);
+  box.replaceChildren(
+    h('div', { class: 'tvo-head' }, h('span', { class: 'tvo-round', id: 'tvoRound', text: `Round ${view.round}` }), cur ? h('span', { class: 'tvo-turn', id: 'tvoTurn', text: `${possessive(cur.name)} turn` }) : null),
+    h('ol', { class: 'tvo-list', id: 'tvoList' }, ...view.order.map((r) => h('li', { class: `tvo-row ${r.kind}${r.current ? ' current' : ''}${r.down ? ' down' : ''}`, 'data-name': r.name, style: `--c:${CD.colorHex(r.color)}` },
+      h('span', { class: 'tvo-init', text: r.init ?? '' }),
+      h('span', { class: 'tvo-name', text: r.name }),
+      r.count ? h('small', { class: 'tvo-count', text: `× ${r.count}` }) : null,
+      r.health ? h('span', { class: `tvo-health ${String(r.health).toLowerCase().split(' ')[0]}`, text: r.health }) : null,
+      ...(r.conds || []).map((c) => h('span', { class: 'tvo-cond', text: c }))))));
+}
+
 // ── the DM's controls ──
 function buildBar() {
   const m = () => curMap();
@@ -6331,6 +6369,8 @@ function buildBar() {
   brush.addEventListener('change', () => { BM.brush = Number(brush.value); });
   const box = h('input', { type: 'checkbox', id: 'bvBox' });
   box.addEventListener('change', () => { BM.box = box.checked; });
+  const ordOn = h('input', { type: 'checkbox', id: 'bvOrder' });
+  ordOn.addEventListener('change', () => setTvOrder(ordOn.checked));
   const tokOn = h('input', { type: 'checkbox', id: 'bvTokens' });
   tokOn.addEventListener('change', () => { const x = m(); if (x) setMap({ ...x, showTokens: tokOn.checked }, ['showTokens']); });
   const addFight = b('bvAddFight', 'Add the fight', 'A token for every player, ally and enemy in the tracker that has none yet', () => {
@@ -6359,7 +6399,7 @@ function buildBar() {
       h('label', { class: 'bv-opt' }, 'Brush ', brush), h('label', { class: 'bv-opt' }, box, ' Box'),
       b('bvRevealAll', 'Reveal all', 'Clear all the fog', () => { const x = m(); if (x) setMap(BT.fogAll(x, false), ['fog']); }, 'ghost'),
       b('bvFogAll', 'Fog all', 'Cover the whole map', () => { const x = m(); if (x) setMap(BT.fogAll(x, true), ['fog']); }, 'ghost')),
-    h('div', { class: 'bv-row' }, h('label', { class: 'bv-opt bv-strong' }, tokOn, ' Tokens on the TV'), addFight, addTok, clearGone),
+    h('div', { class: 'bv-row' }, h('label', { class: 'bv-opt bv-strong' }, tokOn, ' Tokens on the TV'), h('label', { class: 'bv-opt bv-strong', title: 'The order, how hurt each creature is and their conditions, down the side of the TV (when showing the players the turn order is on)' }, ordOn, ' Turn order on the TV'), addFight, addTok, clearGone),
     buildAoeRow(),
     h('div', { class: 'bv-row bv-tok', id: 'bvTok' }));
 }
@@ -6371,7 +6411,7 @@ function syncBar() {
   const focused = document.activeElement;
   const setVal = (el, v) => { if (el !== focused) el.value = v; };
   setVal($b('bvName'), m.name); setVal($b('bvCols'), m.cols);
-  $b('bvGrid').checked = m.grid; $b('bvBox').checked = BM.box; $b('bvTokens').checked = m.showTokens; $b('bvBrush').value = String(BM.brush);
+  $b('bvGrid').checked = m.grid; $b('bvBox').checked = BM.box; $b('bvTokens').checked = m.showTokens; $b('bvOrder').checked = tvOrderOn(); $b('bvBrush').value = String(BM.brush);
   for (const t of ['move', 'reveal', 'hide']) $b(`bvTool-${t}`).classList.toggle('on', BM.tool === t);
   const onTv = liveMap()?.id === m.id;
   const tv = $b('bvTv');

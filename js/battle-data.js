@@ -178,8 +178,11 @@ export function tokenStates(m, combat) {
     const { c, r } = cellOf(m, t.fx, t.fy), fogged = isFogged(m, c, r);
     const down = !!x && (CD.isDown(x) || (x.kind === 'player' && CD.isOut(x)));
     const current = !!x && !!bySlot && bySlot.members.some((mm) => mm.id === x.id);
+    // what the players may be told about it: a word for how hurt a creature is (a player only ever shows as down), and its conditions
+    const health = x ? (x.kind === 'player' ? (CD.isOut(x) ? 'Down' : '') : CD.healthWord(x)) : '';
+    const conds = x ? x.conds.map((c) => c.name) : [];
     const shown = m.showTokens && t.on && !(x && x.hidden) && !(kind !== 'player' && kind !== 'ally' && fogged);
-    return { id: t.id, cid: t.cid, name, label: initials(name), color, hex: CD.colorHex(color), kind, fx: t.fx, fy: t.fy, size: t.size, on: t.on, linked: !!x, gone: !!t.cid && !x, down, current, fogged, shown };
+    return { id: t.id, cid: t.cid, name, label: initials(name), color, hex: CD.colorHex(color), kind, fx: t.fx, fy: t.fy, size: t.size, on: t.on, linked: !!x, gone: !!t.cid && !x, down, current, fogged, shown, health, conds };
   });
 }
 

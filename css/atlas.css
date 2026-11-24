@@ -1464,6 +1464,10 @@ label.cb-opt { flex-wrap: nowrap; align-items: flex-start; }
 .tb-row.ally { box-shadow: inset 0 0 0 1px rgba(40, 90, 130, .5); }
 .tb-row.ally .tb-name::after { content: ' (ally)'; font-size: 12px; color: #1f4a6b; font-weight: 400; }
 .bv-token.ally { border-color: #8ec9ee; }
+.bv-stat { position: absolute; top: calc(100% + calc(var(--cell) * .3)); left: 50%; transform: translateX(-50%); margin-top: 3px; padding: 0 6px; border-radius: 6px; background: rgba(15, 10, 6, .82); color: #f0dca8; font: 600 calc(var(--cell) * .22) var(--f-body); white-space: nowrap; pointer-events: none; text-shadow: none; max-width: calc(var(--cell) * 4); overflow: hidden; text-overflow: ellipsis; }
+.bv-stat.hw-hurt { color: #ffd98a; }
+.bv-stat.hw-bloodied { color: #ff9a8a; }
+.bv-stat.hw-down { color: #ddd; background: rgba(90, 42, 34, .9); }
 .cb-running-btns { display: inline-flex; gap: 10px; align-items: center; margin-left: auto; }
 .cb-nofight { padding: 14px 12px; text-align: center; border: 1px dashed rgba(90, 60, 25, .55); border-radius: 8px; background: rgba(201, 164, 92, .14); }
 .cb-nofight-title { margin: 0 0 4px; font: 700 18px var(--f-head); }
@@ -1529,6 +1533,28 @@ body.combat-open .battle-view { left: calc(var(--combat-w) + 40px); }
 body.table-mode .topbar, body.table-mode .stage, body.table-mode .panel, body.table-mode #festBar, body.table-mode .scrim, body.table-mode .combat-dock,
 body.table-mode .turn-box, body.table-mode .init-box, body.table-mode #embers, body.table-mode .demo-ribbon, body.table-mode .toast, body.table-mode .ho-modal { display: none !important; }
 body.table-mode .battle-view { inset: 0; left: 0; }
+body.table-mode.tv-order-on .battle-view { right: min(30vw, 440px); }
+.tv-order { display: none; }
+body.table-mode .tv-order:not([hidden]) { display: flex; flex-direction: column; gap: 10px; position: fixed; top: 0; right: 0; bottom: 0; width: min(30vw, 440px); z-index: 19; padding: 16px 14px; box-sizing: border-box; overflow-y: auto; background: #1a120c; border-left: 2px solid rgba(201, 164, 92, .55); color: #f0dca8; }
+body.table-mode .tv-order.solo:not([hidden]) { left: 0; width: auto; padding: 4vh 6vw; align-items: center; border-left: 0; background: #14100c; }
+body.table-mode .tv-order.solo .tvo-head, body.table-mode .tv-order.solo .tvo-list { width: min(100%, 1100px); }
+.tvo-head { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: baseline; padding-bottom: 8px; border-bottom: 1px solid rgba(201, 164, 92, .4); }
+.tvo-round { font: 700 clamp(18px, 2.2vw, 34px) var(--f-head); color: var(--gold-hi); }
+.tvo-turn { font: 700 clamp(15px, 1.7vw, 26px) var(--f-head); color: #ffd34d; }
+.tvo-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.tvo-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 8px 12px; border-radius: 8px; border: 1px solid rgba(201, 164, 92, .35); border-left: 10px solid var(--c, #777); background: rgba(255, 245, 220, .06); font-size: clamp(16px, 1.9vw, 30px); }
+.tvo-row.current { background: rgba(255, 211, 77, .2); border-color: #ffd34d; box-shadow: 0 0 0 2px #ffd34d, 0 0 18px rgba(255, 179, 0, .5); }
+.tvo-row.down { opacity: .55; }
+.tvo-row.down .tvo-name { text-decoration: line-through; }
+.tvo-row.ally .tvo-name::after { content: ' (ally)'; font-size: .6em; opacity: .8; font-weight: 400; }
+.tvo-init { min-width: 1.6em; text-align: center; font: 700 1em var(--f-head); color: var(--gold-hi); }
+.tvo-name { flex: 1; min-width: 5ch; font: 700 1em var(--f-head); }
+.tvo-count { color: rgba(240, 220, 168, .7); }
+.tvo-health { padding: 0 .5em; border-radius: .6em; background: rgba(240, 220, 168, .2); font-size: .8em; }
+.tvo-health.hurt { background: #7a5a14; }
+.tvo-health.bloodied { background: #8a3a2a; }
+.tvo-health.down { background: #5a2a22; }
+.tvo-cond { padding: 0 .5em; border-radius: .6em; background: rgba(150, 110, 190, .35); border: 1px solid rgba(190, 160, 230, .6); font-size: .75em; }
 @media (max-width: 760px) { .battle-view, body.combat-open .battle-view { left: 0; z-index: 24; } }
 .cb-saved-sum { cursor: pointer; padding: 4px 0; }
 .cb-saved-body { padding: 4px 0 6px; }
