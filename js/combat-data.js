@@ -94,7 +94,7 @@ const normSaves = (s) => ({ on: !!s?.on, ok: clamp(int(s?.ok) ?? 0, 0, 3), bad: 
 
 // sheet: what is remembered about each player between fights (their most hit points, how hurt they are, their armor), so the
 // numbers are there when they are added to the next fight.
-export const newCombat = () => ({ round: 0, started: false, turn: null, groups: [], combatants: [], log: [], level: null, share: false, showHealth: true, xpEarned: 0, sheet: [] });
+export const newCombat = () => ({ round: 0, started: false, turn: null, groups: [], combatants: [], log: [], level: null, share: false, showHealth: true, xpEarned: 0, sheet: [], fight: null });
 const normSheet = (a) => {
   const seen = new Set();
   return (Array.isArray(a) ? a : []).filter((e) => e && e.name && !seen.has(String(e.name).trim().toLowerCase()) && seen.add(String(e.name).trim().toLowerCase())).slice(0, 40).map((e) => {
@@ -123,7 +123,8 @@ export function normalizeCombat(raw) {
   const log = (Array.isArray(c.log) ? c.log : []).filter((l) => l && l.t).slice(-300).map((l) => ({ r: Math.max(0, int(l.r) ?? 0), t: text(l.t, 200) }));
   const level = int(c.level);
   return { round: Math.max(0, int(c.round) ?? 0), started: !!c.started, turn: typeof c.turn === 'string' ? c.turn : null, groups, combatants, log,
-    level: level != null && level >= 1 && level <= 20 ? level : null, share: !!c.share, showHealth: c.showHealth !== false, xpEarned: Math.max(0, int(c.xpEarned) ?? 0), sheet: normSheet(c.sheet) };
+    level: level != null && level >= 1 && level <= 20 ? level : null, share: !!c.share, showHealth: c.showHealth !== false, xpEarned: Math.max(0, int(c.xpEarned) ?? 0), sheet: normSheet(c.sheet),
+    fight: c.fight && typeof c.fight === 'object' && text(c.fight.name, 60) ? { id: text(c.fight.id, 60), name: text(c.fight.name, 60) } : null };
 }
 
 // Keep what is remembered about the players up to date with the fight. A player with nothing set is forgotten.
@@ -461,7 +462,7 @@ export function endCombat(state, { keepPlayers = true } = {}) {
   const s = clone(state);
   if (s.started) say(s, `Combat ends after ${s.round} round${s.round === 1 ? '' : 's'}`); else s.log = [];
   s.combatants = keepPlayers ? s.combatants.filter((x) => x.kind === 'player').map((x) => ({ ...x, init: null, group: null, conds: [], react: false, temp: 0, saves: { ...x.saves, ok: 0, bad: 0 } })) : [];
-  s.groups = []; s.round = 0; s.started = false; s.turn = null; s.xpEarned = 0;
+  s.groups = []; s.round = 0; s.started = false; s.turn = null; s.xpEarned = 0; s.fight = null;
   return s;
 }
 
@@ -640,7 +641,7 @@ export function encounterFrom(state, name) {
   if (!enemies.length && !players.length) return { error: 'There is nobody in the fight to save. Add players and enemies first.' };
   const usedGroups = s.groups.filter((g) => enemies.some((x) => x.group === g.id));
   return { name: n, players, groups: usedGroups.map((g) => ({ id: g.id, name: g.name, color: g.color })),
-    items: enemies.map((x) => ({ name: x.name, color: x.color, ac: x.ac, hp: x.max ?? x.hp, mod: x.mod, attacks: x.attacks, text: x.text, cr: x.cr, group: x.group,
+    items: enemies.map((x) => ({ name: x.name, color: x.color, ac: x.ac, hp: x.max ?? x.hp, mod: x.mod, attacks: x.attacks, text: x.text, cr: x.cr, hpDice: '', group: x.group,
       uses: x.uses.map((u) => ({ name: u.name, max: u.max, recharge: u.recharge, reset: u.reset })) })) };
 }
 export function normalizeEncounter(raw) {
@@ -650,9 +651,10 @@ export function normalizeEncounter(raw) {
     .map((g) => ({ id: String(g.id), name: text(g.name, 60) || 'Group', color: colorId(g.color) }));
   const items = (Array.isArray(e.items) ? e.items : []).filter((x) => x && x.name).slice(0, 80).map((x) => ({
     name: text(x.name, 80), color: colorId(x.color), ac: int(x.ac), hp: int(x.hp), mod: int(x.mod) ?? 0, attacks: text(x.attacks, 4000), text: text(x.text, 8000),
-    cr: crText(x.cr), group: x.group && gids.has(String(x.group)) ? String(x.group) : null,
+    cr: crText(x.cr), hpDice: diceText(x.hpDice), group: x.group && gids.has(String(x.group)) ? String(x.group) : null,
     uses: normUses(x.uses).map(({ name, max, recharge, reset }) => ({ name, max, recharge, reset })) }));
-  const players = [...new Set((Array.isArray(e.players) ? e.players : []).map((p) => text(typeof p === 'string' ? p : p?.name, 80)).filter(Boolean))].slice(0, 40);
+  const seenPlayers = new Set();
+  const players = (Array.isArray(e.players) ? e.players : []).map((p) => text(typeof p === 'string' ? p : p?.name, 80)).filter((p) => p && !seenPlayers.has(p.toLowerCase()) && seenPlayers.add(p.toLowerCase())).slice(0, 40);
   return { name: text(e.name, 60), players, groups, items };
 }
 // Bring a saved fight into the current one: fresh copies, numbered if the same enemy is already there, with the same groups.
@@ -673,6 +675,76 @@ export function loadEncounter(state, enc, { rollHp = false, rng = Math.random } 
     if (ids.length) s = makeGroup(s, ids, g.name, g.color);
   }
   for (const p of e.players) s = addPlayer(s, p).state;   // players already in the fight are skipped
+  return s;
+}
+
+// ── preparing fights ────────────────────────────────────────────────
+// A prepared fight is built in the Prep tab, one change at a time, and kept (encounters/{id}). Running it puts its enemies in the
+// Fight tab. These return a new tidy fight each time and never change the one given.
+export const newEncounter = (name) => ({ name: text(name, 60), players: [], groups: [], items: [] });
+export const encounterSetPlayers = (enc, names) => ({ ...normalizeEncounter(enc), players: normalizeEncounter({ players: names }).players });
+export const encounterRename = (enc, name) => ({ ...normalizeEncounter(enc), name: text(name, 60) || normalizeEncounter(enc).name });
+const pruneGroups = (e) => { const used = new Set(e.items.map((i) => i.group).filter(Boolean)); return { ...e, groups: e.groups.filter((g) => used.has(g.id)) }; };
+
+// Put copies of an enemy in. Several are numbered, carrying on from any already there; as a group they share one initiative.
+export function encounterAddEnemy(enc, enemy, count = 1, { asGroup = false, groupName = '' } = {}) {
+  const e = normalizeEncounter(enc), n = clamp(Math.floor(Number(count)) || 1, 1, 40), name = text(enemy?.name, 80);
+  if (!name) return e;
+  const taken = e.items.filter((i) => baseName(i.name) === name).map((i) => Number((i.name.match(/\s(\d+)$/) || [])[1]) || 1);
+  let next = Math.max(0, ...taken);
+  const alone = n === 1 && !taken.length;
+  const uses = Array.isArray(enemy.uses) && enemy.uses.length ? normUses(enemy.uses) : findUses(enemy.attacks, enemy.text);
+  const groups = [...e.groups];
+  let gid = null;
+  if (asGroup && n > 1) { gid = rid(); groups.push({ id: gid, name: text(groupName, 60) || `${name}s`, color: colorId(enemy.color) }); }
+  const items = [...e.items];
+  for (let i = 0; i < n; i++) {
+    items.push({ name: alone ? name : `${name} ${++next}`, color: colorId(enemy.color), ac: int(enemy.ac), hp: int(enemy.hp), mod: int(enemy.mod) ?? 0, attacks: text(enemy.attacks, 4000), text: text(enemy.text, 8000),
+      cr: crText(enemy.cr), hpDice: diceText(enemy.hpDice), group: gid, uses: uses.map(({ name: un, max, recharge, reset }) => ({ name: un, max, recharge, reset })) });
+  }
+  return normalizeEncounter({ ...e, groups, items });
+}
+// One more (+1) or one fewer (-1) of an enemy already in the fight; none left takes it out.
+export function encounterAdjust(enc, base, delta) {
+  const e = normalizeEncounter(enc), at = e.items.map((i, k) => (baseName(i.name) === base ? k : -1)).filter((k) => k >= 0);
+  if (!at.length) return e;
+  if (delta > 0) {
+    if (e.items.length >= 80) return e;
+    const last = e.items[at[at.length - 1]], top = Math.max(...at.map((k) => Number((e.items[k].name.match(/\s(\d+)$/) || [])[1]) || 1));
+    const items = [...e.items]; items.splice(at[at.length - 1] + 1, 0, { ...last, name: `${base} ${top + 1}` });
+    return normalizeEncounter({ ...e, items });
+  }
+  const gone = at[at.length - 1];
+  return pruneGroups(normalizeEncounter({ ...e, items: e.items.filter((_, k) => k !== gone) }));
+}
+export const encounterRemove = (enc, base) => { const e = normalizeEncounter(enc); return pruneGroups(normalizeEncounter({ ...e, items: e.items.filter((i) => baseName(i.name) !== base) })); };
+// What is in it, one line for each kind of enemy: how many, whether they are a group, and the experience they are worth.
+export function encounterSummary(enc) {
+  const e = normalizeEncounter(enc), rows = [];
+  for (const i of e.items) {
+    const base = baseName(i.name);
+    let row = rows.find((r) => r.base === base);
+    if (!row) rows.push(row = { base, count: 0, color: i.color, cr: i.cr, xp: 0, group: (e.groups.find((g) => g.id === i.group) || {}).name || '' });
+    row.count++; row.xp += xpOf(i.cr) || 0;
+  }
+  return rows;
+}
+export const encounterXp = (enc) => normalizeEncounter(enc).items.reduce((t, i) => t + (xpOf(i.cr) || 0), 0);
+// How hard it is for this many players of this level, or null until both are known and some enemy has a challenge rating.
+export function encounterDifficulty(enc, { level, players } = {}) {
+  const e = normalizeEncounter(enc), rated = e.items.filter((i) => xpOf(i.cr) != null), lv = int(level), n = int(players);
+  if (!lv || !THRESHOLDS[lv] || !n || n < 1 || !rated.length) return null;
+  const xp = rated.reduce((t, i) => t + xpOf(i.cr), 0), mult = multiplierFor(rated.length, n), adjusted = Math.floor(xp * mult);
+  const [easy, medium, hard, deadly] = THRESHOLDS[lv].map((k) => k * n);
+  const label = adjusted >= deadly ? 'Deadly' : adjusted >= hard ? 'Hard' : adjusted >= medium ? 'Medium' : adjusted >= easy ? 'Easy' : 'Trivial';
+  return { label, xp, adjusted, deadly, level: lv, players: n };
+}
+// Run a prepared fight: whatever enemies are in the fight go and this one's come in. If it names its players, those are the players (the ones
+// in the fight now go); if it names none, the players now in the fight stay, without an initiative.
+export function runEncounter(state, enc, opts = {}) {
+  const e = normalizeEncounter(enc);
+  const s = loadEncounter(endCombat(state, { keepPlayers: !e.players.length }), e, opts);
+  s.fight = { id: text(enc?.id, 60), name: e.name || 'A fight' };
   return s;
 }
 

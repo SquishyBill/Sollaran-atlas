@@ -1444,6 +1444,20 @@ label.cb-opt { flex-wrap: nowrap; align-items: flex-start; }
 .cb-tabs { order: 5; flex-basis: 100%; }
 .cb-tabs .cb-tab { flex: 1; }
 
+/* ─── preparing fights ─── */
+.cb-running { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; margin-bottom: 8px; padding: 5px 10px; border: 1px solid #b07a00; border-left-width: 5px; border-radius: 6px; background: rgba(217, 168, 43, .18); }
+.cb-running b { font: 700 16px var(--f-head); }
+.cb-mine > summary, .cb-starter > summary { cursor: pointer; }
+.cb-builder { display: flex; flex-direction: column; gap: 8px; }
+.cb-builder-head { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.cb-builder-head input { flex: 1; min-width: 140px; font: 700 18px var(--f-head); }
+.cb-preplist { display: flex; flex-direction: column; gap: 5px; }
+.cb-prepline { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 5px 8px; border: 1px solid rgba(90, 60, 25, .4); border-left: 8px solid var(--c, #6b6b6b); border-radius: 6px; background: rgba(255, 250, 235, .6); }
+.cb-prepline .cb-name { flex: 1; min-width: 90px; }
+.cb-prepline .cb-count { font: 700 15px var(--f-head); color: var(--ink-soft); }
+.cb-grpname { color: var(--ink-faint); font-style: italic; }
+.cb-prepbtns { display: inline-flex; gap: 6px; align-items: center; margin-left: auto; }
+
 /* ─── battle maps ─── */
 .cb-maps { display: flex; flex-direction: column; gap: 8px; }
 .cb-mapform { display: flex; flex-direction: column; align-items: stretch; gap: 6px; padding: 8px; border: 1px dashed rgba(90, 60, 25, .55); border-radius: 6px; background: rgba(201, 164, 92, .16); }
