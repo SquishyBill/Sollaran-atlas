@@ -4956,7 +4956,7 @@ const CB = {
   undo: [], cond: null, useForm: null, optsOpen: false, published: null, lastTurn: null, turnStart: Date.now(), keys: false, seen: false,
   pubStatus: null, rollHp: lsGet('atlas-combat-rollhp') === '1', timerOn: lsGet('atlas-combat-timer') === '1',
   timerSecs: Math.max(5, Math.min(600, Number(lsGet('atlas-combat-secs')) || 60)),
-  prep: null, pvPick: null, pendingInit: new Map(), scrollTurn: false, folded: new Set((() => { try { return JSON.parse(lsGet('atlas-combat-folded') || '[]'); } catch { return []; } })()), prepStatus: '✓ Saved', addSide: lsGet('atlas-combat-side') === 'ally' ? 'ally' : 'enemy', mineOpen: lsGet('atlas-combat-mine-open') !== '0',
+  prep: null, pvPick: null, pendingInit: new Map(), scrollTurn: false, rotate: lsGet('atlas-combat-rotate') !== '0', folded: new Set((() => { try { return JSON.parse(lsGet('atlas-combat-folded') || '[]'); } catch { return []; } })()), prepStatus: '✓ Saved', addSide: lsGet('atlas-combat-side') === 'ally' ? 'ally' : 'enemy', mineOpen: lsGet('atlas-combat-mine-open') !== '0',
 };
 const CB_OPEN_KEY = 'atlas-combat-open';
 const trackerMode = () => new URLSearchParams(location.search).has('tracker');
@@ -5133,7 +5133,11 @@ function renderCombat(fromRemote) {
   const view = CB.tab === 'enemy' ? enemyEditView() : CB.tab === 'library' ? libraryView() : CB.tab === 'maps' ? mapsView() : CB.tab === 'saved' ? prepView() : CB.tab === 'log' ? logView() : fightView();
   dock.replaceChildren(combatHead(), h('div', { class: 'cb-body' }, view));
   dock.querySelector('.cb-body').scrollTop = scroll;
-  if (CB.scrollTurn) { CB.scrollTurn = false; dock.querySelector('.cb-group.current, .cb-row.current:not(.ingroup)')?.scrollIntoView({ block: 'nearest' }); }
+  if (CB.scrollTurn) {
+    CB.scrollTurn = false;
+    if (CB.rotate && S.combat.started) dock.querySelector('.cb-body').scrollTop = 0;   // the turn is the first in the list, under the buttons
+    else dock.querySelector('.cb-group.current, .cb-row.current:not(.ingroup)')?.scrollIntoView({ block: 'nearest' });
+  }
 }
 
 function combatHead() {
@@ -5191,7 +5195,13 @@ function fightView() {
   if (!(picked.length >= 2) && s.combatants.filter((x) => !x.group).length >= 2) {
     wrap.append(h('p', { class: 'muted cb-hint', text: 'Tick two or more to put them under one initiative as a group.' }));
   }
-  wrap.append(h('div', { class: 'cb-list', id: 'cbList' }, ...order.map(slotCard)),
+  // While the fight runs, the list starts with whoever has the turn and carries on round to those who have already gone, so the turn is always at
+  // the top, beside the Next turn button, and there is no scrolling to find it (Table options can put it back in plain initiative order).
+  const at = s.started && CB.rotate ? order.findIndex((x) => x.key === s.turn) : -1;
+  const shown = at > 0 ? [...order.slice(at), ...order.slice(0, at)] : order;
+  const cards = shown.map(slotCard);
+  if (at > 0 && cards[order.length - at]) cards[order.length - at].classList.add('cb-gone-first');
+  wrap.append(h('div', { class: `cb-list${at >= 0 ? ' rotated' : ''}`, id: 'cbList' }, ...cards),
     h('p', { class: 'muted cb-keys', text: 'Keys: N next turn · B back · Ctrl+Z undo' }));
   return wrap;
 }
@@ -5274,6 +5284,7 @@ function optionsBox() {
       box('cbShareEnemies', 'and show the enemies in the order (otherwise the players do not see when the bad guys go)', s.showEnemies, (v) => saveCombat(CD.setShare(S.combat, { enemies: v })), { disabled: !s.share }),
       box('cbShareHealth', 'with a word for each enemy’s health (Unhurt, Hurt, Bloodied, Down)', s.showHealth, (v) => saveCombat(CD.setShare(S.combat, { health: v })), { disabled: !s.share }),
       h('div', { class: 'cb-opt' }, h('span', { text: 'Party level' }), level, h('small', { text: 'for the difficulty estimate' })),
+      box('cbRotate', 'Keep whoever has the turn at the top of the list (the list turns round as the fight goes)', CB.rotate, (v) => { CB.rotate = v; lsSet('atlas-combat-rotate', v ? '1' : '0'); renderCombat(); }),
       box('cbRollHp', 'Roll each new enemy’s hit points from its hit dice', CB.rollHp, (v) => { CB.rollHp = v; lsSet('atlas-combat-rollhp', v ? '1' : '0'); }, { title: 'Where the enemy has hit dice. Otherwise it keeps its average.' }),
       h('div', { class: 'cb-opt' },
         box('cbTimerOn', 'Turn timer', CB.timerOn, (v) => { CB.timerOn = v; lsSet('atlas-combat-timer', v ? '1' : '0'); CB.turnStart = Date.now(); renderCombat(); }),
