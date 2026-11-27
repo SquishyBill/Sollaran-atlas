@@ -4956,7 +4956,7 @@ const CB = {
   undo: [], cond: null, useForm: null, optsOpen: false, published: null, lastTurn: null, turnStart: Date.now(), keys: false, seen: false,
   rollHp: lsGet('atlas-combat-rollhp') === '1', timerOn: lsGet('atlas-combat-timer') === '1',
   timerSecs: Math.max(5, Math.min(600, Number(lsGet('atlas-combat-secs')) || 60)),
-  prep: null, pvPick: null, scrollTurn: false, folded: new Set((() => { try { return JSON.parse(lsGet('atlas-combat-folded') || '[]'); } catch { return []; } })()), prepStatus: '✓ Saved', addSide: lsGet('atlas-combat-side') === 'ally' ? 'ally' : 'enemy', mineOpen: lsGet('atlas-combat-mine-open') !== '0',
+  prep: null, pvPick: null, pendingInit: new Map(), scrollTurn: false, folded: new Set((() => { try { return JSON.parse(lsGet('atlas-combat-folded') || '[]'); } catch { return []; } })()), prepStatus: '✓ Saved', addSide: lsGet('atlas-combat-side') === 'ally' ? 'ally' : 'enemy', mineOpen: lsGet('atlas-combat-mine-open') !== '0',
 };
 const CB_OPEN_KEY = 'atlas-combat-open';
 const trackerMode = () => new URLSearchParams(location.search).has('tracker');
@@ -5087,6 +5087,7 @@ function renderCombat(fromRemote) {
   const el = document.activeElement;
   if (fromRemote && dock.contains(el) && el.matches?.("input:not([type=checkbox]):not([type=radio]), textarea, select")) return;   // do not pull the page out from under typing
   const live = new Set(S.combat.combatants.map((x) => x.id));
+  { const keys = new Set(CD.slots(S.combat).map((x) => x.key)); for (const k of [...CB.pendingInit.keys()]) if (!keys.has(k)) CB.pendingInit.delete(k); }
   for (const id of [...CB.sel]) if (!live.has(id)) CB.sel.delete(id);
   if (CB.cond && !live.has(CB.cond)) CB.cond = null;
   if (CB.useForm && !live.has(CB.useForm)) CB.useForm = null;
@@ -5195,6 +5196,11 @@ function roundBar(s, order) {
       h('button', { class: 'btn small ghost', id: 'cbRollLate', type: 'button', text: s.combatants.some((x) => x.kind === 'ally') ? 'Roll for enemies and allies' : 'Roll for the enemies', onclick: rollMissing })) : null);
 }
 function startFight() {
+  if (CB.pendingInit.size) {
+    const names = CD.slots(S.combat).filter((x) => CB.pendingInit.has(x.key)).map(slotName);
+    toast(`You have typed an initiative for ${names.join(', ')} but not set it yet. Press Enter or the tick beside it.`);
+    return;
+  }
   const r = CD.start(S.combat);
   if (r.error) { toast(r.error); return; }
   if (askOpen(S.initAsk)) askInitiative(false);
@@ -5230,6 +5236,8 @@ function optionsBox() {
         box('cbTimerOn', 'Turn timer', CB.timerOn, (v) => { CB.timerOn = v; lsSet('atlas-combat-timer', v ? '1' : '0'); CB.turnStart = Date.now(); renderCombat(); }),
         secs, h('small', { text: 'seconds' }))));
   d.addEventListener('toggle', () => { CB.optsOpen = d.open; });
+  // remembered the moment the summary is pressed, so a change made straight after cannot redraw it shut
+  d.querySelector('summary').addEventListener('click', () => { CB.optsOpen = !d.open; });
   return d;
 }
 
@@ -5275,10 +5283,23 @@ function slotCard(slot) {
     ...(folded ? [] : slot.members.map((x) => memberRow(x, { inGroup: true }))));
 }
 
+// An initiative is typed in and then set on purpose, with Enter or the tick beside it, so a slip or a click elsewhere never moves anyone
+// in the order. What has been typed but not set is kept (and shown) until it is set or Escape is pressed.
 const initBox = (slot) => {
-  const inp = h('input', { type: 'number', class: 'cb-init', step: 1, value: slot.init ?? '', placeholder: '—', title: 'Initiative', 'aria-label': `Initiative for ${slotName(slot)}` });
-  inp.addEventListener('change', () => saveCombat(CD.setInit(S.combat, slot.key, inp.value)));
-  return inp;
+  const key = slot.key, typed = CB.pendingInit.get(key), name = slotName(slot);
+  const inp = h('input', { type: 'number', class: `cb-init${typed !== undefined ? ' pending' : ''}`, step: 1, value: typed !== undefined ? typed : (slot.init ?? ''), placeholder: '—',
+    title: 'Initiative: type it, then press Enter or the tick to set it', 'aria-label': `Initiative for ${name}` });
+  const ok = h('button', { class: 'cb-initok', type: 'button', text: '✓', title: 'Set it (or press Enter)', 'aria-label': `Set the initiative for ${name}`, hidden: typed === undefined });
+  const same = () => inp.value.trim() === String(slot.init ?? '');
+  const show = () => { const pending = CB.pendingInit.has(key); ok.hidden = !pending; inp.classList.toggle('pending', pending); };
+  const set = () => { if (!CB.pendingInit.has(key)) return; const v = inp.value; CB.pendingInit.delete(key); saveCombat(CD.setInit(S.combat, key, v)); };
+  inp.addEventListener('input', () => { if (same()) CB.pendingInit.delete(key); else CB.pendingInit.set(key, inp.value); show(); });
+  inp.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); set(); }
+    else if (e.key === 'Escape' && CB.pendingInit.has(key)) { e.preventDefault(); e.stopPropagation(); CB.pendingInit.delete(key); inp.value = slot.init ?? ''; show(); }
+  });
+  ok.addEventListener('click', set);
+  return h('span', { class: 'cb-initbox' }, inp, ok);
 };
 // Roll one place in the order again: a d20 plus the bonus. (Players roll their own dice: their number is typed in.)
 const rollBtn = (slot) => (slot.members.some((x) => x.kind === 'player') ? null
