@@ -728,11 +728,26 @@ export function encounterSummary(enc) {
   for (const i of e.items) {
     const base = baseName(i.name);
     let row = rows.find((r) => r.base === base && r.side === i.side);
-    if (!row) rows.push(row = { base, side: i.side, count: 0, color: i.color, cr: i.cr, xp: 0, group: (e.groups.find((g) => g.id === i.group) || {}).name || '' });
+    if (!row) rows.push(row = { base, side: i.side, count: 0, color: i.color, cr: i.cr, xp: 0, group: (e.groups.find((g) => g.id === i.group) || {}).name || '', gid: i.group || null });
     row.count++; if (i.side === 'enemy') row.xp += xpOf(i.cr) || 0;
   }
   return rows;
 }
+// Editing a prepared fight's groups and colours. A group wears one colour in the fight; a creature that is not in a group has its own.
+const patchGroup = (enc, gid, fn) => { const e = normalizeEncounter(enc); return normalizeEncounter({ ...e, groups: e.groups.map((g) => (g.id === gid ? fn(g) : g)) }); };
+export const encounterRecolorGroup = (enc, gid, color) => patchGroup(enc, gid, (g) => ({ ...g, color: colorId(color) }));
+export const encounterRenameGroup = (enc, gid, name) => patchGroup(enc, gid, (g) => ({ ...g, name: text(name, 60) || g.name }));
+export const encounterUngroup = (enc, gid) => { const e = normalizeEncounter(enc); return normalizeEncounter({ ...e, groups: e.groups.filter((g) => g.id !== gid), items: e.items.map((i) => (i.group === gid ? { ...i, group: null } : i)) }); };
+// One kind of creature (on one side) in one group, if there are two or more of them not in a group yet.
+export function encounterGroupBase(enc, base, side = 'enemy', name = '') {
+  const e = normalizeEncounter(enc), sd = side === 'ally' ? 'ally' : 'enemy';
+  const mine = e.items.filter((i) => i.side === sd && baseName(i.name) === base && !i.group);
+  if (mine.length < 2 || e.groups.length >= 30) return e;
+  const gid = rid();
+  return normalizeEncounter({ ...e, groups: [...e.groups, { id: gid, name: text(name, 60) || `${base}s`, color: mine[0].color }], items: e.items.map((i) => (mine.includes(i) ? { ...i, group: gid } : i)) });
+}
+// The colour of one kind of creature on one side (for those not in a group; a group's colour wins in the fight).
+export const encounterRecolorBase = (enc, base, side, color) => { const e = normalizeEncounter(enc), sd = side === 'ally' ? 'ally' : 'enemy'; return normalizeEncounter({ ...e, items: e.items.map((i) => (i.side === sd && baseName(i.name) === base ? { ...i, color: colorId(color) } : i)) }); };
 export const encounterXp = (enc) => normalizeEncounter(enc).items.filter((i) => i.side === 'enemy').reduce((t, i) => t + (xpOf(i.cr) || 0), 0);
 // How hard it is for this many players of this level (the enemies only: allies are not counted), or null until both are known and some enemy has a challenge rating.
 export function encounterDifficulty(enc, { level, players } = {}) {

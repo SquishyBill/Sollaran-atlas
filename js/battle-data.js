@@ -243,6 +243,33 @@ export function aoeHits(m, a) {
   const sh = aoeShape(m, a), rows = rowsOf(m);
   return m.tokens.filter((t) => aoeContains(sh, t.fx * m.cols, t.fy * rows)).map((t) => t.id);
 }
+// The spot to drag to make a placed area bigger or smaller, in squares: the edge of a circle, the corner of a cube, the far end of a cone or line.
+export function aoeHandle(m, a) {
+  const rows = rowsOf(m), L = a.ft / ftPerSquare(m), ox = a.ax * m.cols, oy = a.ay * rows;
+  if (a.shape === 'circle') return { x: ox + L, y: oy };
+  if (a.shape === 'cube') return { x: ox + L / 2, y: oy + L / 2 };
+  let ux = a.dx * m.cols - ox, uy = a.dy * rows - oy;
+  const len = Math.hypot(ux, uy);
+  if (len < 1e-6) { ux = 1; uy = 0; } else { ux /= len; uy /= len; }
+  return { x: ox + ux * L, y: oy + uy * L };
+}
+// The same area with that spot moved to (fx, fy), as fractions of the picture: it is as large as the distance from where it starts, so it can be
+// made the right size by eye whatever the grid says. A cone or line also turns to point at it.
+export function aoeResize(m, a, fx, fy) {
+  const rows = rowsOf(m), ox = a.ax * m.cols, oy = a.ay * rows, px = fx * m.cols, py = fy * rows, fps = ftPerSquare(m);
+  let L;
+  if (a.shape === 'circle') L = Math.hypot(px - ox, py - oy);
+  else if (a.shape === 'cube') L = 2 * Math.max(Math.abs(px - ox), Math.abs(py - oy));
+  else L = Math.hypot(px - ox, py - oy);
+  const next = { ...a, ft: clamp(Math.round(L * fps), 1, 1000) };
+  if (a.shape === 'cone' || a.shape === 'line') { next.dx = clamp(fx, 0, 1); next.dy = clamp(fy, 0, 1); }
+  return normalizeAoe(next);
+}
+// Bigger or smaller by a share (0.1 is ten per cent), by at least a foot: the size, and the width of a line with it.
+export function aoeScale(a, share) {
+  const f = 1 + share, step = (v) => { const n = Math.round(v * f); return n === Math.round(v) ? Math.round(v) + Math.sign(share) : n; };
+  return normalizeAoe({ ...a, ft: step(a.ft), width: a.shape === 'line' ? step(a.width) : a.width });
+}
 // Where a circle or cube comes to rest: a circle on a corner of the grid, a cube with its edges on the lines.
 export function snapAoeCentre(m, a, fx, fy) {
   const rows = rowsOf(m), L = a.ft / ftPerSquare(m), x = fx * m.cols, y = fy * rows;

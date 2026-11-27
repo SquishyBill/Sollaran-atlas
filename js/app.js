@@ -4956,7 +4956,7 @@ const CB = {
   undo: [], cond: null, useForm: null, optsOpen: false, published: null, lastTurn: null, turnStart: Date.now(), keys: false, seen: false,
   rollHp: lsGet('atlas-combat-rollhp') === '1', timerOn: lsGet('atlas-combat-timer') === '1',
   timerSecs: Math.max(5, Math.min(600, Number(lsGet('atlas-combat-secs')) || 60)),
-  prep: null, prepStatus: '✓ Saved', addSide: lsGet('atlas-combat-side') === 'ally' ? 'ally' : 'enemy', mineOpen: lsGet('atlas-combat-mine-open') !== '0',
+  prep: null, pvPick: null, scrollTurn: false, folded: new Set((() => { try { return JSON.parse(lsGet('atlas-combat-folded') || '[]'); } catch { return []; } })()), prepStatus: '✓ Saved', addSide: lsGet('atlas-combat-side') === 'ally' ? 'ally' : 'enemy', mineOpen: lsGet('atlas-combat-mine-open') !== '0',
 };
 const CB_OPEN_KEY = 'atlas-combat-open';
 const trackerMode = () => new URLSearchParams(location.search).has('tracker');
@@ -4981,9 +4981,8 @@ function onCombat(doc) {
   if (BK.same(next, S.combat)) { if (first) applyInitiatives(); return; }
   watchTurn(next);
   S.combat = next;
-  updateCombatButton();
-  renderCombat(true);
-  if (battleVisible()) renderBattle();
+  try { updateCombatButton(); renderCombat(true); if (battleVisible()) renderBattle(); }
+  catch (e) { console.error('The tracker could not be drawn:', e); }
   if (CB.published === null) publishTurnOrder();
   if (first) applyInitiatives();
 }
@@ -4998,12 +4997,14 @@ function saveCombat(next, rolled, { undo = true, quiet = false } = {}) {
   watchTurn(next);
   S.combat = next;
   if (rolled !== undefined) CB.rolled = rolled;
-  updateCombatButton();
-  renderCombat(quiet);
-  if (battleVisible()) renderBattle();
+  // Kept and shown to the players first: a problem drawing the tracker must never stop the fight being saved or the turn order being shared.
   S.store.saveCombat(next).catch((e) => toast('Could not save the fight: ' + e.message));
   publishTurnOrder();
+  try { updateCombatButton(); renderCombat(quiet); if (battleVisible()) renderBattle(); }
+  catch (e) { console.error('The tracker could not be drawn:', e); toast('The tracker had trouble drawing itself, but the fight is saved. Reload the page if it looks wrong.'); }
 }
+// Moving the turn: the list scrolls to whoever has it now, so it is never off the screen.
+const stepTurn = (dir) => { CB.scrollTurn = true; saveCombat(CD.advance(S.combat, dir), []); };
 function undoCombat() {
   const prev = CB.undo.pop();
   if (!prev) { toast('Nothing to undo.'); return; }
@@ -5016,7 +5017,8 @@ function publishTurnOrder() {
   const view = CD.publicView(S.combat), json = JSON.stringify(view);
   if (json === CB.published) return;
   CB.published = json;
-  S.store.saveTurnOrder?.(view)?.catch?.(() => {});
+  // If it cannot be sent, say so (the players would be left looking at an old turn), and try again with the next change.
+  Promise.resolve(S.store.saveTurnOrder?.(view)).catch((e) => { CB.published = null; toast('The players’ turn order could not be updated: ' + (e?.message || e)); });
 }
 function updateCombatButton() {
   const b = $('#combatBtn');
@@ -5035,8 +5037,8 @@ function setupCombatKeys() {
     const k = e.key.toLowerCase();
     if ((e.ctrlKey || e.metaKey) && k === 'z' && !e.shiftKey) { e.preventDefault(); undoCombat(); return; }
     if (e.ctrlKey || e.metaKey || !S.combat.started) return;
-    if (k === 'n') saveCombat(CD.advance(S.combat, 1), []);
-    else if (k === 'b') saveCombat(CD.advance(S.combat, -1), []);
+    if (k === 'n') stepTurn(1);
+    else if (k === 'b') stepTurn(-1);
   });
   setInterval(tickClock, 1000);
 }
@@ -5092,6 +5094,7 @@ function renderCombat(fromRemote) {
   const view = CB.tab === 'enemy' ? enemyEditView() : CB.tab === 'library' ? libraryView() : CB.tab === 'maps' ? mapsView() : CB.tab === 'saved' ? prepView() : CB.tab === 'log' ? logView() : fightView();
   dock.replaceChildren(combatHead(), h('div', { class: 'cb-body' }, view));
   dock.querySelector('.cb-body').scrollTop = scroll;
+  if (CB.scrollTurn) { CB.scrollTurn = false; dock.querySelector('.cb-group.current, .cb-row.current:not(.ingroup)')?.scrollIntoView({ block: 'nearest' }); }
 }
 
 function combatHead() {
@@ -5142,7 +5145,11 @@ function fightView() {
       nameIn,
       h('button', { class: 'btn small', id: 'cbGroupBtn', type: 'button', text: `Group the ${picked.length} ticked`, onclick: () => { CB.sel.clear(); saveCombat(CD.makeGroup(S.combat, picked, nameIn.value.trim() || guess)); } }),
       h('button', { class: 'linklike', type: 'button', text: 'clear ticks', onclick: () => { CB.sel.clear(); renderCombat(); } })));
-  } else if (s.combatants.filter((x) => !x.group).length >= 2) {
+  }
+  if (s.groups.length) wrap.append(h('div', { class: 'row cb-gtools' },
+    h('button', { class: 'btn small ghost', id: 'cbFoldAll', type: 'button', text: 'Fold all groups', title: 'Shrink every group to one line', onclick: () => foldAll(true) }),
+    h('button', { class: 'btn small ghost', id: 'cbOpenAll', type: 'button', text: 'Open all groups', onclick: () => foldAll(false) })));
+  if (!(picked.length >= 2) && s.combatants.filter((x) => !x.group).length >= 2) {
     wrap.append(h('p', { class: 'muted cb-hint', text: 'Tick two or more to put them under one initiative as a group.' }));
   }
   wrap.append(h('div', { class: 'cb-list', id: 'cbList' }, ...order.map(slotCard)),
@@ -5180,8 +5187,8 @@ function roundBar(s, order) {
         h('div', { class: 'cb-turn', id: 'cbTurn', text: cur ? `${possessive(slotName(cur))} turn` : '' }),
         CB.timerOn ? h('span', { class: `cb-timer ${c.cls}`, id: 'cbTimer', title: 'Time on this turn', text: c.text }) : null)),
     h('div', { class: 'row' },
-      h('button', { class: 'btn small ghost', id: 'cbPrev', type: 'button', text: '◀ Back', onclick: () => saveCombat(CD.advance(S.combat, -1), []) }),
-      h('button', { class: 'btn', id: 'cbNext', type: 'button', text: 'Next turn ▶', onclick: () => saveCombat(CD.advance(S.combat, 1), []) }),
+      h('button', { class: 'btn small ghost', id: 'cbPrev', type: 'button', text: '◀ Back', onclick: () => stepTurn(-1) }),
+      h('button', { class: 'btn', id: 'cbNext', type: 'button', text: 'Next turn ▶', onclick: () => stepTurn(1) }),
       h('button', { class: 'btn small ghost', id: 'cbEnd', type: 'button', text: 'End combat', onclick: endFight }),
       undoBtn()),
     missing.length ? h('div', { class: 'row cb-late' }, h('small', { text: `No initiative yet: ${missing.join(', ')}` }),
@@ -5241,12 +5248,22 @@ function diffLine() {
 }
 
 // A place in the turn order: a group with its members, or one combatant alone.
+// Groups can be folded away to a single line, so a big fight takes less room. Which are folded is remembered.
+const saveFolded = () => lsSet('atlas-combat-folded', JSON.stringify([...CB.folded]));
+const toggleFold = (id) => { if (CB.folded.has(id)) CB.folded.delete(id); else CB.folded.add(id); saveFolded(); renderCombat(); };
+const foldAll = (on) => { if (on) S.combat.groups.forEach((g) => CB.folded.add(g.id)); else S.combat.groups.forEach((g) => CB.folded.delete(g.id)); saveFolded(); renderCombat(); };
+function groupSummary(slot) {
+  const up = slot.members.filter((x) => !CD.isDown(x)), hurt = up.filter((x) => x.hp != null && x.max != null && x.hp < x.max).length;
+  const conds = [...new Set(slot.members.flatMap((x) => x.conds.map((c) => c.name)))];
+  return [`${up.length} of ${slot.members.length} standing`, hurt ? `${hurt} hurt` : '', ...(conds.length ? [conds.join(', ')] : [])].filter(Boolean).join(' · ');
+}
 function slotCard(slot) {
   const s = S.combat, cur = s.started && s.turn === slot.key;
   if (!slot.group) return memberRow(slot.members[0], { slot, cur });
-  const g = slot.group;
-  return h('div', { class: `cb-slot cb-group${cur ? ' current' : ''}${slot.down ? ' down' : ''}`, style: `--c:${CD.colorHex(g.color)}`, 'data-key': slot.key },
+  const g = slot.group, folded = CB.folded.has(g.id);
+  return h('div', { class: `cb-slot cb-group${cur ? ' current' : ''}${slot.down ? ' down' : ''}${folded ? ' folded' : ''}`, style: `--c:${CD.colorHex(g.color)}`, 'data-key': slot.key, 'data-gid': g.id },
     h('div', { class: 'cb-line1 cb-ghead' },
+      h('button', { class: 'cb-gtoggle', type: 'button', 'aria-expanded': String(!folded), 'aria-label': `${folded ? 'Show' : 'Fold away'} the group ${g.name}`, title: folded ? 'Show the group' : 'Fold the group away', text: folded ? '▸' : '▾', onclick: () => toggleFold(g.id) }),
       cur ? h('span', { class: 'cb-mark', text: '▶' }) : null,
       h('button', { class: 'cb-name linklike', type: 'button', title: 'Rename the group', text: g.name, onclick: () => { const n = prompt('Name this group', g.name); if (n?.trim()) saveCombat(CD.renameGroup(S.combat, g.id, n)); } }),
       h('small', { class: 'cb-count', text: `${slot.members.length} together` }),
@@ -5254,7 +5271,8 @@ function slotCard(slot) {
       h('button', { class: 'cb-dot', type: 'button', title: 'Colour of the group', 'aria-label': `Colour of ${g.name}`, onclick: () => { CB.picker = CB.picker === slot.key ? null : slot.key; renderCombat(); } }),
       h('button', { class: 'linklike', type: 'button', text: 'ungroup', title: 'Break the group up; each keeps its initiative', onclick: () => saveCombat(CD.ungroup(S.combat, g.id)) })),
     CB.picker === slot.key ? swatches(g.color, (c) => { CB.picker = null; saveCombat(CD.recolorGroup(S.combat, g.id, c)); }) : null,
-    ...slot.members.map((x) => memberRow(x, { inGroup: true })));
+    folded ? h('div', { class: 'cb-gsum', text: groupSummary(slot) }) : null,
+    ...(folded ? [] : slot.members.map((x) => memberRow(x, { inGroup: true }))));
 }
 
 const initBox = (slot) => {
@@ -5641,12 +5659,29 @@ function prepBuilder(enc) {
     h('div', { class: 'cb-addrow' }, other, h('button', { class: 'btn small ghost', id: 'pvAddOther', type: 'button', text: 'Add', onclick: () => addPlayer(other.value) })));
 
   // enemies
-  const line = (r) => h('div', { class: `cb-prepline${r.side === 'ally' ? ' ally' : ''}`, 'data-base': r.base, 'data-side': r.side, style: `--c:${CD.colorHex(r.color)}` },
-    h('b', { class: 'cb-name', text: r.base }), h('span', { class: 'cb-count', text: `× ${r.count}` }), r.group ? h('small', { class: 'cb-grpname', text: `group: ${r.group}` }) : null,
-    h('span', { class: 'cb-prepbtns' },
-      h('button', { class: 'cb-use-btn pv-less', type: 'button', title: 'One fewer', 'aria-label': `One fewer ${r.base}`, text: '−', onclick: () => savePrep(CD.encounterAdjust(cur(), r.base, -1, r.side), enc.id) }),
-      h('button', { class: 'cb-use-btn pv-more', type: 'button', title: 'One more', 'aria-label': `One more ${r.base}`, text: '+', onclick: () => savePrep(CD.encounterAdjust(cur(), r.base, 1, r.side), enc.id) }),
-      h('button', { class: 'linklike pv-remove', type: 'button', text: 'remove', onclick: () => savePrep(CD.encounterRemove(cur(), r.base, r.side), enc.id) })));
+  const line = (r) => {
+    const key = `${r.side}:${r.base}`;
+    const row = h('div', { class: `cb-prepline${r.side === 'ally' ? ' ally' : ''}`, 'data-base': r.base, 'data-side': r.side, style: `--c:${CD.colorHex(r.color)}` },
+      r.gid ? null : h('button', { class: 'cb-dot pv-dot', type: 'button', title: 'Colour', 'aria-label': `Colour of ${r.base}`, onclick: () => { CB.pvPick = CB.pvPick === key ? null : key; renderCombat(); } }),
+      h('b', { class: 'cb-name', text: r.base }), h('span', { class: 'cb-count', text: `× ${r.count}` }), r.group ? h('small', { class: 'cb-grpname', text: `group: ${r.group}` }) : null,
+      h('span', { class: 'cb-prepbtns' },
+        !r.gid && r.count > 1 ? h('button', { class: 'linklike pv-group', type: 'button', text: 'group them', title: 'One initiative and one turn for all of them', onclick: () => savePrep(CD.encounterGroupBase(cur(), r.base, r.side), enc.id) }) : null,
+        h('button', { class: 'cb-use-btn pv-less', type: 'button', title: 'One fewer', 'aria-label': `One fewer ${r.base}`, text: '−', onclick: () => savePrep(CD.encounterAdjust(cur(), r.base, -1, r.side), enc.id) }),
+        h('button', { class: 'cb-use-btn pv-more', type: 'button', title: 'One more', 'aria-label': `One more ${r.base}`, text: '+', onclick: () => savePrep(CD.encounterAdjust(cur(), r.base, 1, r.side), enc.id) }),
+        h('button', { class: 'linklike pv-remove', type: 'button', text: 'remove', onclick: () => savePrep(CD.encounterRemove(cur(), r.base, r.side), enc.id) })));
+    return h('div', { class: 'cb-prepitem' }, row, CB.pvPick === key ? swatches(r.color, (c) => { CB.pvPick = null; savePrep(CD.encounterRecolorBase(cur(), r.base, r.side, c), enc.id); }) : null);
+  };
+  const groupLine = (g) => {
+    const n = enc.items.filter((i) => i.group === g.id).length, key = `g:${g.id}`;
+    const nm = h('input', { type: 'text', class: 'cb-gname', maxlength: 60, value: g.name, 'aria-label': `Name of the group ${g.name}` });
+    nm.addEventListener('change', () => { if (nm.value.trim()) savePrep(CD.encounterRenameGroup(cur(), g.id, nm.value), enc.id); else nm.value = g.name; });
+    return h('div', { class: 'cb-prepitem' },
+      h('div', { class: 'cb-prepline cb-pgroup', 'data-gid': g.id, style: `--c:${CD.colorHex(g.color)}` },
+        h('button', { class: 'cb-dot pv-gdot', type: 'button', title: 'Colour of the group', 'aria-label': `Colour of the group ${g.name}`, onclick: () => { CB.pvPick = CB.pvPick === key ? null : key; renderCombat(); } }),
+        nm, h('span', { class: 'cb-count', text: `${n} together` }),
+        h('span', { class: 'cb-prepbtns' }, h('button', { class: 'linklike pv-ungroup', type: 'button', text: 'ungroup', title: 'Break the group up: each one is on its own', onclick: () => savePrep(CD.encounterUngroup(cur(), g.id), enc.id) }))),
+      CB.pvPick === key ? swatches(g.color, (c) => { CB.pvPick = null; savePrep(CD.encounterRecolorGroup(cur(), g.id, c), enc.id); }) : null);
+  };
   const add = (e, n, asGroup) => { const side = CB.addSide; savePrep(CD.encounterAddEnemy(cur(), e, n, { asGroup, side }), enc.id); toast(`${n} ${e.name}${n === 1 ? '' : 's'} added to “${cur().name}”${side === 'ally' ? ' as allies' : ''}.`); };
   const sideBtn = (v, label, title) => h('button', { class: `btn small${CB.addSide === v ? ' on' : ' ghost'}`, id: `pvSide-${v}`, type: 'button', 'aria-pressed': String(CB.addSide === v), title, text: label,
     onclick: () => { CB.addSide = v; lsSet('atlas-combat-side', v); renderCombat(); } });
@@ -5683,6 +5718,7 @@ function prepBuilder(enc) {
     foes.length ? h('div', { class: 'cb-preplist', id: 'pvList' }, ...foes.map(line)) : h('p', { class: 'muted', id: 'pvEmpty', text: 'No enemies yet. Add them from the lists below.' }),
     h('h4', { class: 'cb-sub', text: 'Allies in this fight' }),
     friends.length ? h('div', { class: 'cb-preplist', id: 'pvAllies' }, ...friends.map(line)) : h('p', { class: 'muted', id: 'pvNoAllies', text: 'No allies. Guards, a captain, a hired sword, an animal: switch “Add as” to Ally and add them from the lists below. You run them; they fight on the players’ side.' }),
+    ...(enc.groups.length ? [h('h4', { class: 'cb-sub', text: 'Groups (name and colour)' }), h('div', { class: 'cb-preplist', id: 'pvGroups' }, ...enc.groups.map(groupLine))] : []),
     h('h4', { class: 'cb-sub', text: 'Add creatures' }), sideSw,
     ...enemyBrowser({ onAdd: add }), quick);
 }
@@ -6099,8 +6135,8 @@ function mapsView() {
 
 // ── the map itself, on the DM's screen and on the table's ──
 function renderBattle() {
-  renderBattleView();
-  if (tableMode()) renderTvOrder();
+  try { renderBattleView(); } catch (e) { console.error('The map could not be drawn:', e); }
+  if (tableMode()) { try { renderTvOrder(); } catch (e) { console.error('The turn order could not be drawn:', e); } }
 }
 function renderBattleView() {
   const v = $('#battleView');
@@ -6241,6 +6277,14 @@ function paintAoe() {
     el.setAttribute('style', `fill:${hex};stroke:${hex}`);
     svg.append(el);
   }
+  // the white dot: drag it to make a placed area bigger or smaller (and, for a cone or line, to turn it)
+  const placed = BV.resizing ? BV.aoePrev : (BV.aoePrev ? null : m.aoe);
+  if (!tv && BM.tool === 'aoe' && placed) {
+    const hd = BT.aoeHandle(m, placed), dot = document.createElementNS(SVGNS, 'circle');
+    dot.setAttribute('cx', hd.x); dot.setAttribute('cy', hd.y); dot.setAttribute('r', 9 / Math.max(1, BV.els.frame.clientWidth / m.cols));
+    dot.setAttribute('class', 'bv-aoe-handle'); dot.setAttribute('aria-label', 'Drag to resize');
+    svg.append(dot);
+  }
   if (!tv) paintAoeHits();
 }
 function paintAoeHits() {
@@ -6255,9 +6299,18 @@ function buildAoeRow() {
   const set = (patch) => { Object.assign(BM.aoe, patch); BV.aoePrev = null; syncAoeRow(curMap()); };
   const shapes = h('span', { class: 'bv-aoe-shapes' }, ...BT.AOE_SHAPES.map((s) => h('button', { class: 'btn small bv-tool', type: 'button', 'data-shape': s, text: BT.AOE_SHAPE_NAMES[s], onclick: () => set({ shape: s }) })));
   const ft = h('input', { type: 'number', id: 'bvAoeFt', min: 1, max: 1000, step: 5, title: 'Size in feet (the radius of a circle, the length of a cone or line, the side of a cube)', 'aria-label': 'Size in feet' });
-  ft.addEventListener('change', () => set({ ft: Math.max(1, Math.min(1000, Number(ft.value) || 5)) }));
+  ft.addEventListener('change', () => { const v = Math.max(1, Math.min(1000, Number(ft.value) || 5)); set({ ft: v }); const x = curMap(); if (x?.aoe) setMap({ ...x, aoe: { ...x.aoe, ft: v } }, ['aoe']); });
   const wd = h('input', { type: 'number', id: 'bvAoeW', min: 1, max: 200, step: 5, title: 'Width of the line in feet', 'aria-label': 'Width in feet' });
-  wd.addEventListener('change', () => set({ width: Math.max(1, Math.min(200, Number(wd.value) || 5)) }));
+  wd.addEventListener('change', () => { const v = Math.max(1, Math.min(200, Number(wd.value) || 5)); set({ width: v }); const x = curMap(); if (x?.aoe) setMap({ ...x, aoe: { ...x.aoe, width: v } }, ['aoe']); });
+  // bigger and smaller: the area that is down, or the next one if none is
+  const scaleBy = (share) => {
+    const x = curMap(), base = x?.aoe || BT.normalizeAoe({ ...BM.aoe, ax: 0.5, ay: 0.5, dx: 0.5, dy: 0.5 });
+    const s = BT.aoeScale(base, share);
+    set({ ft: s.ft, width: s.width });
+    if (x?.aoe) setMap({ ...x, aoe: s }, ['aoe']);
+  };
+  const smaller = h('button', { class: 'btn small ghost', id: 'bvAoeSmaller', type: 'button', text: 'Smaller', title: 'Ten per cent smaller', onclick: () => scaleBy(-0.1) });
+  const bigger = h('button', { class: 'btn small ghost', id: 'bvAoeBigger', type: 'button', text: 'Bigger', title: 'Ten per cent bigger', onclick: () => scaleBy(0.1) });
   const color = h('select', { id: 'bvAoeColor', 'aria-label': 'Colour' }, ...BT.AOE_COLORS.map((c) => h('option', { value: c.id, text: c.name })));
   color.addEventListener('change', () => { set({ color: color.value }); const x = curMap(); if (x?.aoe) setMap({ ...x, aoe: { ...x.aoe, color: color.value } }, ['aoe']); });
   const preset = h('select', { id: 'bvAoePreset', 'aria-label': 'A common spell' }, h('option', { value: '', text: 'A common spell…' }), ...BT.AOE_PRESETS.map((p, i) => h('option', { value: i, text: `${p.name} (${p.ft} ft ${BT.AOE_SHAPE_NAMES[p.shape].toLowerCase()})` })));
@@ -6266,7 +6319,7 @@ function buildAoeRow() {
   sq.addEventListener('change', () => { const x = curMap(); if (x) setMap({ ...x, ft: Math.max(1, Math.min(100, Number(sq.value) || 5)) }, ['ft']); });
   const clear = h('button', { class: 'btn small ghost', id: 'bvAoeClear', type: 'button', text: 'Clear the shape', onclick: () => { const x = curMap(); BV.aoePrev = null; if (x) setMap({ ...x, aoe: null }, ['aoe']); } });
   return h('div', { class: 'bv-row bv-aoe-row', id: 'bvAoeRow', hidden: true },
-    shapes, h('label', { class: 'bv-opt' }, 'Feet ', ft), h('label', { class: 'bv-opt bv-aoe-w' }, 'Width ', wd), color, preset,
+    shapes, h('label', { class: 'bv-opt' }, 'Feet ', ft), smaller, bigger, h('label', { class: 'bv-opt bv-aoe-w' }, 'Width ', wd), color, preset,
     h('label', { class: 'bv-opt', title: 'How many feet one square of the grid is' }, 'Ft / square ', sq), clear,
     h('small', { class: 'bv-aoe-help', id: 'bvAoeHelp' }), h('small', { class: 'bv-aoe-hits', id: 'bvAoeHits' }));
 }
@@ -6280,7 +6333,7 @@ function syncAoeRow(m) {
   const put = (sel, v) => { const el = row.querySelector(sel); if (el !== f) el.value = v; };
   put('#bvAoeFt', A.ft); put('#bvAoeW', A.width); put('#bvAoeColor', A.color); put('#bvFtSq', m.ft);
   row.querySelector('.bv-aoe-w').hidden = A.shape !== 'line';
-  row.querySelector('#bvAoeHelp').textContent = A.shape === 'circle' || A.shape === 'cube' ? 'Click the map to drop it.' : 'Press where it starts (on a token to start from it), drag to aim, let go.';
+  row.querySelector('#bvAoeHelp').textContent = (A.shape === 'circle' || A.shape === 'cube' ? 'Click the map to drop it.' : 'Press where it starts (on a token to start from it), drag to aim, let go.') + (m.aoe ? ' Once it is down, drag the white dot (or use Bigger and Smaller, or type the feet) to get it the right size for the picture.' : '');
   paintAoeHits();
 }
 // Aiming it: a circle or cube follows the mouse and drops on a click; a cone or line starts where you press and aims as you drag.
@@ -6300,11 +6353,13 @@ function wireAoe(frame) {
     const t = tok && m.tokens.find((x) => x.id === tok.dataset.id);
     return t ? { ax: t.fx, ay: t.fy } : BT.snapAoeCorner(m, p.fx, p.fy);
   };
-  let drag = null;
+  let drag = null, resize = false;
   frame.addEventListener('pointermove', (e) => {
     const m = curMap();
     if (!m || BM.tool !== 'aoe' || S.pingMode) return;
     const p = pt(e), A = BM.aoe;
+    if (resize && m.aoe) { BV.aoePrev = BT.aoeResize(m, m.aoe, p.fx, p.fy); paintAoe(); paintTokens(); return; }
+    if (!drag && e.target.closest?.('.bv-aoe-handle')) { if (BV.aoePrev) { BV.aoePrev = null; paintAoe(); paintTokens(); } return; }
     if (drag) { BV.aoePrev = shapeAt(m, drag.o, p, e); paintAoe(); paintTokens(); return; }
     if (A.shape === 'circle' || A.shape === 'cube') { BV.aoePrev = shapeAt(m, BT.snapAoeCentre(m, A, p.fx, p.fy), p, e); paintAoe(); paintTokens(); }
   });
@@ -6313,6 +6368,7 @@ function wireAoe(frame) {
     const m = curMap();
     if (!m || e.button !== 0 || BM.tool !== 'aoe' || S.pingMode) return;
     const p = pt(e), A = BM.aoe;
+    if (m.aoe && e.target.closest?.('.bv-aoe-handle')) { resize = true; BV.resizing = true; BV.aoePrev = m.aoe; frame.setPointerCapture(e.pointerId); e.preventDefault(); return; }
     if (A.shape === 'circle' || A.shape === 'cube') {
       const a = shapeAt(m, BT.snapAoeCentre(m, A, p.fx, p.fy), p, e);
       BV.aoePrev = null; setMap({ ...m, aoe: a }, ['aoe']); e.preventDefault(); return;
@@ -6322,6 +6378,12 @@ function wireAoe(frame) {
     frame.setPointerCapture(e.pointerId); e.preventDefault();
   });
   const finish = (e, commit) => {
+    if (resize) {
+      const m = curMap(), a = BV.aoePrev;
+      resize = false; BV.resizing = false; BV.aoePrev = null;
+      if (m && commit && a) { BM.aoe.ft = a.ft; setMap({ ...m, aoe: a }, ['aoe']); syncAoeRow(curMap()); } else { paintAoe(); paintTokens(); }
+      return;
+    }
     if (!drag) return;
     const m = curMap(), a = BV.aoePrev;
     drag = null; BV.aoePrev = null;
