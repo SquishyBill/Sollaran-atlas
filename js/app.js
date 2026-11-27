@@ -6289,17 +6289,22 @@ function paintAoe() {
   const tv = tableMode(), a = (!tv && BV.aoePrev) || m.aoe, rows = BT.rowsOf(m), svg = E.aoe;
   svg.setAttribute('viewBox', `0 0 ${m.cols} ${rows}`);
   svg.replaceChildren();
-  if (a) {
-    const sh = BT.aoeShape(m, a), hex = BT.aoeColorHex(a.color), prev = !tv && !!BV.aoePrev;
+  const draw = (x, prev) => {
+    const sh = BT.aoeShape(m, x), hex = BT.aoeColorHex(x.color);
     const el = document.createElementNS(SVGNS, sh.c ? 'circle' : 'polygon');
     if (sh.c) { el.setAttribute('cx', sh.c[0]); el.setAttribute('cy', sh.c[1]); el.setAttribute('r', sh.r); }
     else el.setAttribute('points', sh.pts.map((p) => p.join(',')).join(' '));
     el.setAttribute('class', `bv-aoe-shape${prev ? ' prev' : ''}`);
     el.setAttribute('style', `fill:${hex};stroke:${hex}`);
     svg.append(el);
-  }
+  };
+  // Moving the mouse about to aim the next circle or cube must not take the placed one (and its dot) away, or the dot could never be reached:
+  // the placed shape stays drawn, and the one being aimed is drawn over it. Only aiming a cone or line, or resizing, replaces it.
+  const hovering = !tv && !!BV.aoePrev && !BV.resizing && !BV.aiming;
+  if (hovering && m.aoe) draw(m.aoe, false);
+  if (a) draw(a, !tv && !!BV.aoePrev);
   // the white dot: drag it to make a placed area bigger or smaller (and, for a cone or line, to turn it)
-  const placed = BV.resizing ? BV.aoePrev : (BV.aoePrev ? null : m.aoe);
+  const placed = BV.resizing ? BV.aoePrev : (BV.aiming ? null : m.aoe);
   if (!tv && BM.tool === 'aoe' && placed) {
     const hd = BT.aoeHandle(m, placed), dot = document.createElementNS(SVGNS, 'circle');
     dot.setAttribute('cx', hd.x); dot.setAttribute('cy', hd.y); dot.setAttribute('r', 9 / Math.max(1, BV.els.frame.clientWidth / m.cols));
@@ -6394,7 +6399,7 @@ function wireAoe(frame) {
       const a = shapeAt(m, BT.snapAoeCentre(m, A, p.fx, p.fy), p, e);
       BV.aoePrev = null; setMap({ ...m, aoe: a }, ['aoe']); e.preventDefault(); return;
     }
-    drag = { o: originFor(m, e, p) };
+    drag = { o: originFor(m, e, p) }; BV.aiming = true;
     BV.aoePrev = shapeAt(m, drag.o, { fx: drag.o.ax + 1 / m.cols, fy: drag.o.ay }, e); paintAoe(); paintTokens();
     frame.setPointerCapture(e.pointerId); e.preventDefault();
   });
@@ -6407,7 +6412,7 @@ function wireAoe(frame) {
     }
     if (!drag) return;
     const m = curMap(), a = BV.aoePrev;
-    drag = null; BV.aoePrev = null;
+    drag = null; BV.aiming = false; BV.aoePrev = null;
     if (m && commit && a) setMap({ ...m, aoe: a }, ['aoe']); else { paintAoe(); paintTokens(); }
   };
   frame.addEventListener('pointerup', (e) => finish(e, true));
