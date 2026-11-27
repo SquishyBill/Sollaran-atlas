@@ -1476,6 +1476,11 @@ label.cb-opt { flex-wrap: nowrap; align-items: flex-start; }
 .cb-prepline .cb-swatches, .cb-prepitem > .cb-swatches { flex-basis: 100%; }
 .cb-gname { flex: 1; min-width: 100px; font: 700 15px var(--f-head); }
 .cb-pgroup { border-left-width: 8px; }
+.cb-sharestate { font-size: .85em; padding: 3px 8px; margin: 0 0 4px; border-radius: 4px; border: 1px solid rgba(0, 0, 0, .2); }
+.cb-sharestate[hidden] { display: none; }
+.cb-sharestate.wait { background: #fff6d8; border-color: #b07a00; }
+.cb-sharestate.ok { background: #e6f1df; border-color: #3a7a2f; }
+.cb-sharestate.bad { background: #f8dcd8; border-color: #b5372b; font-weight: 700; }
 .cb-initbox { display: inline-flex; align-items: center; gap: 3px; }
 .cb-init.pending { border-color: #b07a00; box-shadow: 0 0 0 2px rgba(217, 168, 43, .6); background: #fff6d8; }
 .cb-initok { width: 28px; height: 28px; padding: 0; border: 1px solid rgba(0, 0, 0, .35); border-radius: 4px; background: #3a7a2f; color: #fff; font: 700 16px/1 var(--f-body); cursor: pointer; }

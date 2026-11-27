@@ -4954,7 +4954,7 @@ function renderDoc(page) {
 const CB = {
   open: false, tab: 'fight', adding: false, sel: new Set(), expanded: new Set(), picker: null, edit: null, rolled: [], query: '', starterOpen: null,
   undo: [], cond: null, useForm: null, optsOpen: false, published: null, lastTurn: null, turnStart: Date.now(), keys: false, seen: false,
-  rollHp: lsGet('atlas-combat-rollhp') === '1', timerOn: lsGet('atlas-combat-timer') === '1',
+  pubStatus: null, rollHp: lsGet('atlas-combat-rollhp') === '1', timerOn: lsGet('atlas-combat-timer') === '1',
   timerSecs: Math.max(5, Math.min(600, Number(lsGet('atlas-combat-secs')) || 60)),
   prep: null, pvPick: null, pendingInit: new Map(), scrollTurn: false, folded: new Set((() => { try { return JSON.parse(lsGet('atlas-combat-folded') || '[]'); } catch { return []; } })()), prepStatus: '✓ Saved', addSide: lsGet('atlas-combat-side') === 'ally' ? 'ally' : 'enemy', mineOpen: lsGet('atlas-combat-mine-open') !== '0',
 };
@@ -4980,9 +4980,11 @@ function onCombat(doc) {
   const next = CD.normalizeCombat(doc);
   if (BK.same(next, S.combat)) { if (first) applyInitiatives(); return; }
   watchTurn(next);
+  const before = S.combat;
   S.combat = next;
   try { updateCombatButton(); renderCombat(true); if (battleVisible()) renderBattle(); }
   catch (e) { console.error('The tracker could not be drawn:', e); }
+  if (!first) autoTokens(before, next);
   if (CB.published === null) publishTurnOrder();
   if (first) applyInitiatives();
 }
@@ -4995,13 +4997,32 @@ function watchTurn(next) {
 function saveCombat(next, rolled, { undo = true, quiet = false } = {}) {
   if (undo) { CB.undo.push(JSON.stringify(S.combat)); if (CB.undo.length > 40) CB.undo.shift(); }
   watchTurn(next);
+  const before = S.combat;
   S.combat = next;
   if (rolled !== undefined) CB.rolled = rolled;
   // Kept and shown to the players first: a problem drawing the tracker must never stop the fight being saved or the turn order being shared.
-  S.store.saveCombat(next).catch((e) => toast('Could not save the fight: ' + e.message));
+  try { Promise.resolve(S.store.saveCombat(next)).catch((e) => toast('Could not save the fight: ' + (e?.message || e))); }
+  catch (e) { console.error(e); toast('Could not save the fight: ' + (e?.message || e)); }
   publishTurnOrder();
   try { updateCombatButton(); renderCombat(quiet); if (battleVisible()) renderBattle(); }
   catch (e) { console.error('The tracker could not be drawn:', e); toast('The tracker had trouble drawing itself, but the fight is saved. Reload the page if it looks wrong.'); }
+  try { autoTokens(before, next); } catch (e) { console.error(e); }
+}
+// The fight and the map are tied together: whoever joins the fight gets a token on the battle map that is open (or, if none is open,
+// the one on the TV), and a map that is opened or put on the TV while a fight is on, with no tokens yet, gets the whole fight. Only the
+// DM's main window does this (the TV and tracker windows would only add the same tokens twice). Tokens taken off a map stay off, and
+// the page loading does not add any: only someone joining the fight does. "Add the fight" is still there for anyone missing.
+function autoTokens(before, next, { all = false } = {}) {
+  if (!isDM() || tableMode() || trackerMode() || !next) return;
+  const m = curMap() || liveMap();
+  if (!m) return;
+  const had = new Set((before?.combatants || []).map((x) => x.id));
+  const who = all ? next.combatants : next.combatants.filter((x) => !had.has(x.id));
+  if (!who.length) return;
+  const r = BT.addFromFight(m, { combatants: who });
+  if (!r.added) return;
+  setMap(r.map, ['tokens']);
+  toast(`${r.added} token${r.added === 1 ? '' : 's'} added to ${m.name}.`);
 }
 // Moving the turn: the list scrolls to whoever has it now, so it is never off the screen.
 const stepTurn = (dir) => { CB.scrollTurn = true; saveCombat(CD.advance(S.combat, dir), []); };
@@ -5018,7 +5039,24 @@ function publishTurnOrder() {
   if (json === CB.published) return;
   CB.published = json;
   // If it cannot be sent, say so (the players would be left looking at an old turn), and try again with the next change.
-  Promise.resolve(S.store.saveTurnOrder?.(view)).catch((e) => { CB.published = null; toast('The players’ turn order could not be updated: ' + (e?.message || e)); });
+  const failed = (e) => { CB.published = null; CB.pubStatus = { err: String(e?.message || e) }; console.error(e); toast('The players’ turn order could not be updated: ' + (e?.message || e)); showShareState(); };
+  try { Promise.resolve(S.store.saveTurnOrder?.(view)).then(() => { CB.pubStatus = { at: Date.now() }; showShareState(); }, failed); }
+  catch (e) { failed(e); }
+}
+// A line under the sharing tickbox that says what the players are being shown, and why not when they are not.
+function shareState() {
+  const s = S.combat;
+  if (!s.share) return { text: '', cls: '' };
+  if (!s.started) return { text: 'Ticked, but nothing is shown until you press Start combat.', cls: 'wait' };
+  if (CB.pubStatus?.err) return { text: `Could not send the order to the players: ${CB.pubStatus.err}`, cls: 'bad' };
+  if (CB.pubStatus?.at) return { text: `The players and the TV are being shown the order (sent ${new Date(CB.pubStatus.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' })}).`, cls: 'ok' };
+  return { text: 'Sending the order to the players…', cls: 'wait' };
+}
+function showShareState() {
+  const el = document.getElementById('cbShareState');
+  if (!el) return;
+  const st = shareState();
+  el.textContent = st.text; el.className = `cb-sharestate ${st.cls}`; el.hidden = !st.text;
 }
 function updateCombatButton() {
   const b = $('#combatBtn');
@@ -5229,6 +5267,7 @@ function optionsBox() {
     h('summary', { text: 'Table options' }),
     h('div', { class: 'cb-opts-body' },
       box('cbShare', 'Show the players the turn order (their screens and the TV)', s.share, (v) => saveCombat(CD.setShare(S.combat, { on: v })), { title: 'They see names, the order, whose turn it is and conditions. No armor, attacks or notes.' }),
+      (() => { const st = shareState(); return h('div', { class: `cb-sharestate ${st.cls}`, id: 'cbShareState', hidden: !st.text, text: st.text }); })(),
       box('cbShareHealth', 'with a word for each enemy’s health (Unhurt, Hurt, Bloodied, Down)', s.showHealth, (v) => saveCombat(CD.setShare(S.combat, { health: v })), { disabled: !s.share }),
       h('div', { class: 'cb-opt' }, h('span', { text: 'Party level' }), level, h('small', { text: 'for the difficulty estimate' })),
       box('cbRollHp', 'Roll each new enemy’s hit points from its hit dice', CB.rollHp, (v) => { CB.rollHp = v; lsSet('atlas-combat-rollhp', v ? '1' : '0'); }, { title: 'Where the enemy has hit dice. Otherwise it keeps its average.' }),
@@ -6067,10 +6106,15 @@ function onTable(doc) {
 function setMap(next, keys) {
   S.battleMaps = S.battleMaps.map((x) => (x.id === next.id ? next : x));
   renderBattle();
-  S.store.saveBattleMap(Object.fromEntries(keys.map((k) => [k, next[k]])), next.id).catch((e) => toast('Could not save the map: ' + e.message));
+  try { Promise.resolve(S.store.saveBattleMap(Object.fromEntries(keys.map((k) => [k, next[k]])), next.id)).catch((e) => toast('Could not save the map: ' + (e?.message || e))); }
+  catch (e) { console.error(e); toast('Could not save the map: ' + (e?.message || e)); }
 }
 
-function openBattle(id) { BM.open = id; BM.sel = null; BM.tool = 'move'; renderBattle(); }
+function openBattle(id) {
+  BM.open = id; BM.sel = null; BM.tool = 'move'; renderBattle();
+  const m = curMap();
+  if (m && !m.tokens.length) autoTokens(null, S.combat, { all: true });
+}
 function closeBattleView() { BM.open = null; BM.sel = null; renderBattle(); }
 function popOutTable() {
   const w = window.open(`${location.pathname}?table=1`, 'atlas-table', 'popup=yes,width=1280,height=720');
@@ -6078,7 +6122,14 @@ function popOutTable() {
 }
 const tvOrderOn = () => S.table?.order !== false;
 const setTvOrder = (on) => S.store.saveTabletop({ order: !!on }).catch((e) => toast('Could not do that: ' + e.message));
-const putOnTv = (id, on) => S.store.saveTabletop({ mapId: id, on }).catch((e) => toast('Could not do that: ' + e.message));
+const putOnTv = (id, on) => {
+  const m = S.battleMaps.find((x) => x.id === id);
+  if (on && m && !m.tokens.length && !curMap() && !tableMode() && !trackerMode() && isDM() && S.combat.combatants.length) {
+    const r = BT.addFromFight(m, S.combat);
+    if (r.added) { setMap(r.map, ['tokens']); toast(`${r.added} token${r.added === 1 ? '' : 's'} added to ${m.name}.`); }
+  }
+  return S.store.saveTabletop({ mapId: id, on }).catch((e) => toast('Could not do that: ' + e.message));
+};
 
 // Shrink a battle map to a size a TV can use (2560 across at most), and tell how big it came out.
 async function shrinkBattle(file) {
@@ -6461,7 +6512,7 @@ function buildBar() {
   ordOn.addEventListener('change', () => setTvOrder(ordOn.checked));
   const tokOn = h('input', { type: 'checkbox', id: 'bvTokens' });
   tokOn.addEventListener('change', () => { const x = m(); if (x) setMap({ ...x, showTokens: tokOn.checked }, ['showTokens']); });
-  const addFight = b('bvAddFight', 'Add the fight', 'A token for every player, ally and enemy in the tracker that has none yet', () => {
+  const addFight = b('bvAddFight', 'Add the fight', 'Tokens are added as people join the fight; this adds anyone who is still missing one', () => {
     const x = m(); if (!x) return;
     const r = BT.addFromFight(x, S.combat);
     if (!r.added) { toast(S.combat.combatants.length ? 'Everyone in the fight already has a token.' : 'Nobody is in the fight yet.'); return; }
