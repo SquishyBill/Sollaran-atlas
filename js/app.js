@@ -5230,9 +5230,12 @@ function roundBar(s, order) {
       h('button', { class: 'btn', id: 'cbNext', type: 'button', text: 'Next turn ▶', onclick: () => stepTurn(1) }),
       h('button', { class: 'btn small ghost', id: 'cbEnd', type: 'button', text: 'End combat', onclick: endFight }),
       undoBtn()),
+    !s.share ? h('div', { class: 'cb-noshare', id: 'cbNoShare' }, h('span', { text: 'The players and the TV cannot see the turn order yet.' }),
+      h('button', { class: 'btn small', id: 'cbShareNow', type: 'button', text: 'Show them', onclick: shareNow })) : null,
     missing.length ? h('div', { class: 'row cb-late' }, h('small', { text: `No initiative yet: ${missing.join(', ')}` }),
       h('button', { class: 'btn small ghost', id: 'cbRollLate', type: 'button', text: s.combatants.some((x) => x.kind === 'ally') ? 'Roll for enemies and allies' : 'Roll for the enemies', onclick: rollMissing })) : null);
 }
+const shareNow = () => saveCombat(CD.setShare(S.combat, { on: true }));
 function startFight() {
   if (CB.pendingInit.size) {
     const names = CD.slots(S.combat).filter((x) => CB.pendingInit.has(x.key)).map(slotName);
@@ -6538,7 +6541,7 @@ function buildBar() {
       h('label', { class: 'bv-opt' }, 'Brush ', brush), h('label', { class: 'bv-opt' }, box, ' Box'),
       b('bvRevealAll', 'Reveal all', 'Clear all the fog', () => { const x = m(); if (x) setMap(BT.fogAll(x, false), ['fog']); }, 'ghost'),
       b('bvFogAll', 'Fog all', 'Cover the whole map', () => { const x = m(); if (x) setMap(BT.fogAll(x, true), ['fog']); }, 'ghost')),
-    h('div', { class: 'bv-row' }, h('label', { class: 'bv-opt bv-strong' }, tokOn, ' Tokens on the TV'), h('label', { class: 'bv-opt bv-strong', title: 'The order, how hurt each creature is and their conditions, down the side of the TV (when showing the players the turn order is on)' }, ordOn, ' Turn order on the TV'), addFight, addTok, clearGone),
+    h('div', { class: 'bv-row' }, h('label', { class: 'bv-opt bv-strong' }, tokOn, ' Tokens on the TV'), h('label', { class: 'bv-opt bv-strong', title: 'The order, how hurt each creature is and their conditions, down the side of the TV (when showing the players the turn order is on)' }, ordOn, ' Turn order on the TV'), h('span', { class: 'bv-ordstate', id: 'bvOrderState' }, h('span', { id: 'bvOrderMsg' }), h('button', { class: 'btn small', id: 'bvShareNow', type: 'button', text: 'Show it', onclick: shareNow })), addFight, addTok, clearGone),
     buildAoeRow(),
     h('div', { class: 'bv-row bv-tok', id: 'bvTok' }));
 }
@@ -6550,6 +6553,12 @@ function syncBar() {
   const focused = document.activeElement;
   const setVal = (el, v) => { if (el !== focused) el.value = v; };
   setVal($b('bvName'), m.name); setVal($b('bvCols'), m.cols);
+  { // is the order really on the TV? it needs the fight started and showing the players the order ticked (Table options in the Fight tab)
+    const c = S.combat, msg = $b('bvOrderMsg'), btn = $b('bvShareNow'), box = $b('bvOrderState');
+    const st = !tvOrderOn() ? '' : !c.combatants.length ? 'No fight is running.' : !c.started ? 'Shows once you press Start combat.' : !c.share ? 'Not showing: the players are not being shown the order.' : 'Showing on the TV.';
+    msg.textContent = st; box.hidden = !st; box.className = `bv-ordstate${st.startsWith('Showing') ? ' ok' : st.startsWith('Not') ? ' bad' : ''}`;
+    btn.hidden = !(tvOrderOn() && c.started && !c.share);
+  }
   $b('bvGrid').checked = m.grid; $b('bvBox').checked = BM.box; $b('bvTokens').checked = m.showTokens; $b('bvOrder').checked = tvOrderOn(); $b('bvBrush').value = String(BM.brush);
   for (const t of ['move', 'reveal', 'hide']) $b(`bvTool-${t}`).classList.toggle('on', BM.tool === t);
   const onTv = liveMap()?.id === m.id;

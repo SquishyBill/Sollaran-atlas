@@ -1476,6 +1476,11 @@ label.cb-opt { flex-wrap: nowrap; align-items: flex-start; }
 .cb-prepline .cb-swatches, .cb-prepitem > .cb-swatches { flex-basis: 100%; }
 .cb-gname { flex: 1; min-width: 100px; font: 700 15px var(--f-head); }
 .cb-pgroup { border-left-width: 8px; }
+.cb-noshare { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 8px; padding: 6px 8px; border: 1px solid #b5372b; border-radius: 6px; background: #f8dcd8; font-size: .9em; }
+.bv-ordstate { display: inline-flex; align-items: center; gap: 6px; font-size: .85em; }
+.bv-ordstate[hidden], .bv-ordstate button[hidden] { display: none; }
+.bv-ordstate.ok { color: #9fd08a; }
+.bv-ordstate.bad { color: #ffb4a8; font-weight: 700; }
 .cb-sharestate { font-size: .85em; padding: 3px 8px; margin: 0 0 4px; border-radius: 4px; border: 1px solid rgba(0, 0, 0, .2); }
 .cb-sharestate[hidden] { display: none; }
 .cb-sharestate.wait { background: #fff6d8; border-color: #b07a00; }
