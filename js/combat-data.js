@@ -102,7 +102,7 @@ const normSaves = (s) => ({ on: !!s?.on, ok: clamp(int(s?.ok) ?? 0, 0, 3), bad: 
 
 // sheet: what is remembered about each player between fights (their most hit points, how hurt they are, their armor), so the
 // numbers are there when they are added to the next fight.
-export const newCombat = () => ({ round: 0, started: false, turn: null, groups: [], combatants: [], log: [], level: null, share: false, showHealth: true, xpEarned: 0, sheet: [], fight: null });
+export const newCombat = () => ({ round: 0, started: false, turn: null, groups: [], combatants: [], log: [], level: null, share: false, showHealth: true, showEnemies: false, xpEarned: 0, sheet: [], fight: null });
 const normSheet = (a) => {
   const seen = new Set();
   return (Array.isArray(a) ? a : []).filter((e) => e && e.name && !seen.has(String(e.name).trim().toLowerCase()) && seen.add(String(e.name).trim().toLowerCase())).slice(0, 40).map((e) => {
@@ -131,7 +131,7 @@ export function normalizeCombat(raw) {
   const log = (Array.isArray(c.log) ? c.log : []).filter((l) => l && l.t).slice(-300).map((l) => ({ r: Math.max(0, int(l.r) ?? 0), t: text(l.t, 200) }));
   const level = int(c.level);
   return { round: Math.max(0, int(c.round) ?? 0), started: !!c.started, turn: typeof c.turn === 'string' ? c.turn : null, groups, combatants, log,
-    level: level != null && level >= 1 && level <= 20 ? level : null, share: !!c.share, showHealth: c.showHealth !== false, xpEarned: Math.max(0, int(c.xpEarned) ?? 0), sheet: normSheet(c.sheet),
+    level: level != null && level >= 1 && level <= 20 ? level : null, share: !!c.share, showHealth: c.showHealth !== false, showEnemies: c.showEnemies === true, xpEarned: Math.max(0, int(c.xpEarned) ?? 0), sheet: normSheet(c.sheet),
     fight: c.fight && typeof c.fight === 'object' && text(c.fight.name, 60) ? { id: text(c.fight.id, 60), name: text(c.fight.name, 60) } : null };
 }
 
@@ -638,7 +638,7 @@ export function forgetPlayer(state, name) {
 }
 
 export function setLevel(state, level) { const s = clone(state), n = int(level); s.level = n != null && n >= 1 && n <= 20 ? n : null; return s; }
-export function setShare(state, { on, health } = {}) { const s = clone(state); if (on != null) s.share = !!on; if (health != null) s.showHealth = !!health; return s; }
+export function setShare(state, { on, health, enemies } = {}) { const s = clone(state); if (on != null) s.share = !!on; if (health != null) s.showHealth = !!health; if (enemies != null) s.showEnemies = !!enemies; return s; }
 
 // ── saved fights ────────────────────────────────────────────────────
 // Keep the enemies of a fight (and how they are grouped) under a name, to bring back another time. Hit points are full again.
@@ -779,6 +779,8 @@ export function runEncounter(state, enc, opts = {}) {
 // The turn order with nothing the DM wants to keep back: no armor, no attacks, no notes. Enemy health shows only as a word
 // (when the DM allows it), and enemies marked hidden are left out.
 export const healthWord = (x) => (x.hp == null || x.max == null ? '' : x.hp <= 0 ? 'Down' : x.hp * 2 <= x.max ? 'Bloodied' : x.hp < x.max ? 'Hurt' : 'Unhurt');
+// Whose side a place in the order is on, as the players are shown it.
+export const slotKind = (sl) => (sl.members.some((x) => x.kind === 'player') ? 'player' : sl.members.every((x) => x.kind === 'ally') ? 'ally' : 'enemy');
 export function publicView(state) {
   const s = normalizeCombat(state);
   if (!s.share || !s.started) return { on: false };
@@ -787,7 +789,8 @@ export function publicView(state) {
     const seen = sl.members.filter((x) => !x.hidden);
     if (!seen.length) continue;
     const conds = (list) => list.flatMap((x) => x.conds.map((c) => c.name)).filter((v, i, a) => a.indexOf(v) === i);
-    const row = { name: slotLabel(sl), kind: sl.members.some((x) => x.kind === 'player') ? 'player' : sl.members.every((x) => x.kind === 'ally') ? 'ally' : 'enemy', color: sl.group ? sl.group.color : sl.members[0].color, init: sl.init, current: s.turn === sl.key,
+    if (slotKind(sl) === 'enemy' && !s.showEnemies) continue;   // unless the DM chooses to, the players are not told when the enemies go
+    const row = { name: slotLabel(sl), kind: slotKind(sl), color: sl.group ? sl.group.color : sl.members[0].color, init: sl.init, current: s.turn === sl.key,
       count: sl.group ? seen.length : 0, down: seen.every(isDown), conds: conds(seen) };
     if (row.kind !== 'player' && s.showHealth) {
       row.health = sl.group ? `${seen.filter((x) => !isDown(x)).length} of ${seen.length} standing` : healthWord(seen[0]);

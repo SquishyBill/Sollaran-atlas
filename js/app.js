@@ -5271,6 +5271,7 @@ function optionsBox() {
     h('div', { class: 'cb-opts-body' },
       box('cbShare', 'Show the players the turn order (their screens and the TV)', s.share, (v) => saveCombat(CD.setShare(S.combat, { on: v })), { title: 'They see names, the order, whose turn it is and conditions. No armor, attacks or notes.' }),
       (() => { const st = shareState(); return h('div', { class: `cb-sharestate ${st.cls}`, id: 'cbShareState', hidden: !st.text, text: st.text }); })(),
+      box('cbShareEnemies', 'and show the enemies in the order (otherwise the players do not see when the bad guys go)', s.showEnemies, (v) => saveCombat(CD.setShare(S.combat, { enemies: v })), { disabled: !s.share }),
       box('cbShareHealth', 'with a word for each enemy’s health (Unhurt, Hurt, Bloodied, Down)', s.showHealth, (v) => saveCombat(CD.setShare(S.combat, { health: v })), { disabled: !s.share }),
       h('div', { class: 'cb-opt' }, h('span', { text: 'Party level' }), level, h('small', { text: 'for the difficulty estimate' })),
       box('cbRollHp', 'Roll each new enemy’s hit points from its hit dice', CB.rollHp, (v) => { CB.rollHp = v; lsSet('atlas-combat-rollhp', v ? '1' : '0'); }, { title: 'Where the enemy has hit dice. Otherwise it keeps its average.' }),
@@ -6322,7 +6323,7 @@ function paintTokens() {
     return bits.length ? h('span', { class: `bv-stat${words && s.health ? ` hw-${s.health.toLowerCase().split(' ')[0]}` : ''}`, text: bits.join(' · ') }) : null;
   };
   E.tokens.replaceChildren(...list.map((s) => h('div', {
-    class: `bv-token ${s.kind}${s.current && (!tv || share) ? ' current' : ''}${s.down ? ' down' : ''}${!s.shown ? ' off' : ''}${BM.sel === s.id ? ' sel' : ''}${s.gone ? ' gone' : ''}${hitSet.has(s.id) ? ' aoe-hit' : ''}`,
+    class: `bv-token ${s.kind}${s.current && (!tv || (share && (s.kind !== 'enemy' || S.combat.showEnemies))) ? ' current' : ''}${s.down ? ' down' : ''}${!s.shown ? ' off' : ''}${BM.sel === s.id ? ' sel' : ''}${s.gone ? ' gone' : ''}${hitSet.has(s.id) ? ' aoe-hit' : ''}`,
     'data-id': s.id, 'data-name': s.name, style: `left:${s.fx * 100}%;top:${s.fy * 100}%;width:calc(var(--cell) * ${s.size});height:calc(var(--cell) * ${s.size});--c:${s.hex}`,
     title: tv ? '' : `${s.name}${s.shown ? '' : !m.showTokens ? ' (tokens are off)' : !s.on ? ' (switched off for the TV)' : ' (not shown on the TV: in the fog or hidden)'}${s.gone ? ' (no longer in the fight)' : ''}` },
     h('span', { class: 'bv-lab', text: s.down ? '✕' : s.label }), h('span', { class: 'bv-cap', text: s.name }), tv && share ? stat(s) : null)));
@@ -6331,7 +6332,8 @@ function paintHud() {
   const E = BV.els;
   if (!tableMode()) { E.hud.hidden = true; return; }
   const c = S.combat, cur = c.started ? CD.slots(c).find((x) => x.key === c.turn) : null;
-  E.hud.hidden = !cur || !c.share || tvOrderOn();   // only while the DM has the players' turn order switched on, and not when the turn order panel says the same
+  const hiddenTurn = !!cur && CD.slotKind(cur) === 'enemy' && !c.showEnemies;   // an enemy's turn is not announced
+  E.hud.hidden = !cur || !c.share || tvOrderOn() || hiddenTurn;   // only while the DM has the players' turn order switched on, and not when the turn order panel says the same
   if (cur) E.hud.textContent = `Round ${c.round} · ${possessive(slotName(cur))} turn`;
 }
 
