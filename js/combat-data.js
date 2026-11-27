@@ -15,6 +15,14 @@ export const COLORS = [
 ];
 export const colorId = (c) => (COLORS.some((x) => x.id === c) ? c : 'grey');
 export const colorHex = (c) => (COLORS.find((x) => x.id === c) || COLORS[COLORS.length - 1]).hex;
+// Each side has its own colour unless one is chosen: enemies red, allies blue, the party green. A creature kept with a colour of its own
+// (not grey, which is only "none chosen") keeps it; the starter monsters follow their side.
+export const SIDE_COLOR = { enemy: 'red', ally: 'blue', player: 'green' };
+export const sideColor = (enemy, side, chosen = null) => {
+  if (chosen) return colorId(chosen);
+  const own = enemy && !enemy.srd && enemy.color && enemy.color !== 'grey' ? colorId(enemy.color) : null;
+  return own || (side === 'ally' ? SIDE_COLOR.ally : SIDE_COLOR.enemy);
+};
 // A different colour for each new group, in turn.
 export const nextColor = (used = []) => (COLORS.find((c) => !used.includes(c.id)) || COLORS[used.length % COLORS.length]).id;
 
@@ -214,11 +222,11 @@ export function addEnemies(state, enemy, count = 1, { asGroup = false, groupName
     ids.push(id);
     let hp = enemy.hp ?? null;
     if (rollHp && enemy.hpDice) { const r = rollDice(enemy.hpDice, rng); if (r) hp = Math.max(1, r.total); }
-    s.combatants.push(blank({ id, kind: side === 'ally' ? 'ally' : 'enemy', name: alone ? enemy.name : `${enemy.name} ${++next}`, color: colorId(color || enemy.color), ac: enemy.ac ?? null, hp, max: hp,
+    s.combatants.push(blank({ id, kind: side === 'ally' ? 'ally' : 'enemy', name: alone ? enemy.name : `${enemy.name} ${++next}`, color: sideColor(enemy, side, color), ac: enemy.ac ?? null, hp, max: hp,
       mod: enemy.mod ?? 0, attacks: enemy.attacks || '', text: enemy.text || '', ref: enemy.id || '', cr: crText(enemy.cr), uses: defs.map((u) => ({ ...u, id: rid(), used: 0 })) }));
   }
   say(s, `${n === 1 ? s.combatants[s.combatants.length - 1].name : `${n} ${enemy.name}s`} join${n === 1 ? 's' : ''} the fight`);
-  if (asGroup && n > 1) return { state: makeGroup(s, ids, groupName || `${enemy.name}s`, color || enemy.color), ids };
+  if (asGroup && n > 1) return { state: makeGroup(s, ids, groupName || `${enemy.name}s`, sideColor(enemy, side, color)), ids };
   return { state: s, ids };
 }
 
@@ -227,7 +235,7 @@ export function addPlayer(state, name, init = null) {
   if (!clean || s.combatants.some((x) => x.kind === 'player' && x.name.toLowerCase() === clean.toLowerCase())) return { state: s, id: null };
   const id = rid();
   const mem = s.sheet.find((e) => e.name.toLowerCase() === clean.toLowerCase());
-  s.combatants.push(blank({ id, kind: 'player', name: clean, color: nextColor(s.combatants.filter((x) => x.kind === 'player').map((x) => x.color)), init: int(init), saves: { on: true, ok: 0, bad: 0 },
+  s.combatants.push(blank({ id, kind: 'player', name: clean, color: SIDE_COLOR.player, init: int(init), saves: { on: true, ok: 0, bad: 0 },
     ...(mem ? { max: mem.max, hp: mem.hp ?? mem.max, ac: mem.ac } : {}) }));
   say(s, `${clean} joins the fight`);
   return { state: s, id };
@@ -699,10 +707,10 @@ export function encounterAddEnemy(enc, enemy, count = 1, { asGroup = false, grou
   const uses = Array.isArray(enemy.uses) && enemy.uses.length ? normUses(enemy.uses) : findUses(enemy.attacks, enemy.text);
   const groups = [...e.groups];
   let gid = null;
-  if (asGroup && n > 1) { gid = rid(); groups.push({ id: gid, name: text(groupName, 60) || `${name}s`, color: colorId(enemy.color) }); }
+  if (asGroup && n > 1) { gid = rid(); groups.push({ id: gid, name: text(groupName, 60) || `${name}s`, color: sideColor(enemy, sd) }); }
   const items = [...e.items];
   for (let i = 0; i < n; i++) {
-    items.push({ side: sd, name: alone ? name : `${name} ${++next}`, color: colorId(enemy.color), ac: int(enemy.ac), hp: int(enemy.hp), mod: int(enemy.mod) ?? 0, attacks: text(enemy.attacks, 4000), text: text(enemy.text, 8000),
+    items.push({ side: sd, name: alone ? name : `${name} ${++next}`, color: sideColor(enemy, sd), ac: int(enemy.ac), hp: int(enemy.hp), mod: int(enemy.mod) ?? 0, attacks: text(enemy.attacks, 4000), text: text(enemy.text, 8000),
       cr: crText(enemy.cr), hpDice: diceText(enemy.hpDice), group: gid, uses: uses.map(({ name: un, max, recharge, reset }) => ({ name: un, max, recharge, reset })) });
   }
   return normalizeEncounter({ ...e, groups, items });
