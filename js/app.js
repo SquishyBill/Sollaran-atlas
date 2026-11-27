@@ -5011,18 +5011,22 @@ function saveCombat(next, rolled, { undo = true, quiet = false } = {}) {
 // The fight and the map are tied together: whoever joins the fight gets a token on the battle map that is open (or, if none is open,
 // the one on the TV), and a map that is opened or put on the TV while a fight is on, with no tokens yet, gets the whole fight. Only the
 // DM's main window does this (the TV and tracker windows would only add the same tokens twice). Tokens taken off a map stay off, and
-// the page loading does not add any: only someone joining the fight does. "Add the fight" is still there for anyone missing.
+// the page loading does not add any: only someone joining the fight does. And the other way round: when creatures leave the fight (it is
+// ended or cleared, another is run, or one is removed) their tokens come off the map by themselves; tokens that were never the fight's
+// (a door, a boulder) stay. "Add the fight" and "Clear the gone" are still there for anything missed.
 function autoTokens(before, next, { all = false } = {}) {
   if (!isDM() || tableMode() || trackerMode() || !next) return;
   const m = curMap() || liveMap();
   if (!m) return;
   const had = new Set((before?.combatants || []).map((x) => x.id));
   const who = all ? next.combatants : next.combatants.filter((x) => !had.has(x.id));
-  if (!who.length) return;
-  const r = BT.addFromFight(m, { combatants: who });
-  if (!r.added) return;
-  setMap(r.map, ['tokens']);
-  toast(`${r.added} token${r.added === 1 ? '' : 's'} added to ${m.name}.`);
+  let map = m, removed = 0, added = 0;
+  if (!all) { const d = BT.dropGone(map, next); map = d.map; removed = d.removed; }
+  if (who.length) { const r = BT.addFromFight(map, { combatants: who }); map = r.map; added = r.added; }
+  if (!added && !removed) return;
+  setMap(map, ['tokens']);
+  const s = (n) => `${n} token${n === 1 ? '' : 's'}`;
+  toast([added ? `${s(added)} added to ${m.name}` : '', removed ? `${s(removed)} taken off` : ''].filter(Boolean).join(', ') + '.');
 }
 // Moving the turn: the list scrolls to whoever has it now, so it is never off the screen.
 const stepTurn = (dir) => { CB.scrollTurn = true; saveCombat(CD.advance(S.combat, dir), []); };
