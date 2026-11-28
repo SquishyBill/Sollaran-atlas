@@ -4956,7 +4956,7 @@ const CB = {
   undo: [], cond: null, useForm: null, optsOpen: false, published: null, lastTurn: null, turnStart: Date.now(), keys: false, seen: false,
   pubStatus: null, rollHp: lsGet('atlas-combat-rollhp') === '1', timerOn: lsGet('atlas-combat-timer') === '1',
   timerSecs: Math.max(5, Math.min(600, Number(lsGet('atlas-combat-secs')) || 60)),
-  prep: null, pvPick: null, pendingInit: new Map(), scrollTurn: false, rotate: lsGet('atlas-combat-rotate') !== '0', folded: new Set((() => { try { return JSON.parse(lsGet('atlas-combat-folded') || '[]'); } catch { return []; } })()), prepStatus: '✓ Saved', addSide: lsGet('atlas-combat-side') === 'ally' ? 'ally' : 'enemy', mineOpen: lsGet('atlas-combat-mine-open') !== '0',
+  prep: null, pvPick: null, pendingInit: new Map(), scrollTurn: false, rotate: lsGet('atlas-combat-rotate') !== '0', folded: new Set((() => { try { return JSON.parse(lsGet('atlas-combat-folded') || '[]'); } catch { return []; } })()), prepStatus: '✓ Saved', lootFor: null, lootOpts: null, lootOpen: null, give: null, addSide: lsGet('atlas-combat-side') === 'ally' ? 'ally' : 'enemy', mineOpen: lsGet('atlas-combat-mine-open') !== '0',
 };
 const CB_OPEN_KEY = 'atlas-combat-open';
 const trackerMode = () => new URLSearchParams(location.search).has('tracker');
@@ -4972,7 +4972,7 @@ function onEnemies(list) {
 }
 function onEncounters(list) {
   S.encounters = list.map((e) => ({ id: e.id, ...CD.normalizeEncounter(e) })).sort((a, b) => a.name.localeCompare(b.name));
-  if (CB.open && CB.tab === 'saved') renderCombat(true);
+  if (CB.open && (CB.tab === 'saved' || CB.tab === 'fight')) renderCombat(true);
 }
 function onCombat(doc) {
   const first = !CB.seen;
@@ -5165,6 +5165,8 @@ function fightView() {
       h('p', { class: 'cb-nofight-title', text: 'No fight is running.' }),
       h('p', { class: 'muted', text: 'Fights are made on the Prep tab. Pick one there and press Run, and it comes here.' }),
       h('button', { class: 'btn gold', id: 'cbChoose', type: 'button', text: 'Choose a prepared fight', onclick: choose })));
+    const lb0 = lootBar();
+    if (lb0) wrap.prepend(lb0);
     return wrap;
   }
   const clear = () => {
@@ -5177,6 +5179,8 @@ function fightView() {
       h('button', { class: 'btn small ghost', id: 'cbClear', type: 'button', text: 'Clear', title: 'Empty the Fight tab. Your prepared fights are not changed.', onclick: clear }),
       h('button', { class: 'linklike', id: 'cbChoose', type: 'button', text: 'choose another fight', onclick: choose }),
       h('button', { class: 'linklike', id: 'cbTv', type: 'button', text: 'TV window', title: 'A window for the TV: the turn order (and the map, if you put one on). Drag it onto the TV.', onclick: popOutTable }))));
+  const lb = lootBar();
+  if (lb) wrap.append(lb);
   wrap.append(roundBar(s, order));
   if (CB.rolled.length) wrap.append(h('p', { class: 'cb-rolled', id: 'cbRolled', text: 'Rolled: ' + CB.rolled.map((r) => `${r.name} ${r.total} (${r.roll}${r.mod ? CD.modText(r.mod) : ''})`).join('; ') }));
   wrap.append(optionsBox());
@@ -5267,8 +5271,9 @@ function endFight() {
   const s = S.combat, xp = CD.fightXp(s), pcs = s.combatants.filter((x) => x.kind === 'player').length;
   if (!confirm(`End the fight after ${s.round} round${s.round === 1 ? '' : 's'}? The enemies go; the players stay in the list. The log is kept on the Log tab.`)) return;
   if (askOpen(S.initAsk)) askInitiative(false);
+  const enc = s.fight && S.encounters.find((x) => x.id === s.fight.id), ready = enc && !CD.lootEmpty(enc.loot) && !enc.loot.given ? ' The loot is ready to hand out.' : '';
   saveCombat(CD.endCombat(s), []);
-  if (xp.rated) toast(`Fight over. ${xp.earned} XP earned${pcs && xp.earned ? ` (${Math.floor(xp.earned / pcs)} each for ${pcs} player${pcs === 1 ? '' : 's'})` : ''}.`);
+  if (xp.rated || ready) toast((xp.rated ? `Fight over. ${xp.earned} XP earned${pcs && xp.earned ? ` (${Math.floor(xp.earned / pcs)} each for ${pcs} player${pcs === 1 ? '' : 's'})` : ''}.` : 'Fight over.') + ready);
 }
 
 // Settings for the table: what the players see, the party's level, rolled hit points and the turn timer.
@@ -5636,6 +5641,135 @@ function enemyEditView() {
       h('button', { class: 'btn ghost', type: 'button', text: 'Cancel', onclick: () => { CB.tab = 'library'; CB.edit = null; renderCombat(); } })));
 }
 
+// ── loot on a prepared fight ────────────────────────────────────────
+// Loot is made while preparing a fight (rolled with the same generator as the Loot tab, built by hand, or both) and kept with it. When the
+// fight is over the Fight tab offers it, and one press puts it in the party's Loot or in the characters' backpacks, without leaving the
+// tracker. Nothing reaches the players until then, and magic items go out unidentified, as everywhere else.
+const lootBlank = () => ({ coins: { cp: 0, sp: 0, gp: 0, pp: 0 }, lines: [], seed: '', given: null });
+const lootOptsNow = () => (CB.lootOpts ||= { level: S.combat.level || Number(lsGet('atlas-loot-level')) || 3, mode: 'individual', setting: 'lair', homebrewMode: 'mix' });
+const lootKindLabel = { gem: 'gem', art: 'art', gear: 'item', hook: 'story hook', magic: 'magic' };
+
+// The editor in the Prep tab: how it is rolled, the coins, and every line (change, reroll or take out), saved as each change is made.
+function lootEditor(enc, cur) {
+  if (CB.lootFor !== enc.id) { CB.lootFor = enc.id; CB.lootOpts = enc.loot ? { ...enc.loot.opts } : null; }
+  const o = lootOptsNow(), pile = () => cur().loot || lootBlank(), p = enc.loot || lootBlank();
+  const write = (change) => savePrep(CD.encounterSetLoot(cur(), { ...pile(), opts: { ...lootOptsNow() }, ...change, given: null }), enc.id);
+  const optsOf = () => ({ ...lootOptsNow(), homebrew: S.magicItems });
+  const level = h('input', { type: 'number', id: 'lvLevel', min: 1, max: 20, value: o.level, 'aria-label': 'Party level for the loot',
+    onchange: (e) => { o.level = Math.max(1, Math.min(20, parseInt(e.target.value, 10) || 1)); lsSet('atlas-loot-level', String(o.level)); e.target.value = o.level; } });
+  const mode = h('select', { id: 'lvMode', 'aria-label': 'How much loot', onchange: (e) => { o.mode = e.target.value; } },
+    Object.entries(MODES).map(([k, v]) => h('option', { value: k, selected: k === o.mode, text: v })));
+  const setting = h('select', { id: 'lvSetting', 'aria-label': 'Where it is found', onchange: (e) => { o.setting = e.target.value; } },
+    Object.entries(SETTINGS).map(([k, v]) => h('option', { value: k, selected: k === o.setting, text: v.label })));
+  const hb = S.magicItems.length ? h('select', { id: 'lvHb', 'aria-label': 'Homebrew magic items', onchange: (e) => { o.homebrewMode = e.target.value; } },
+    [['mix', 'Mix in my homebrew'], ['prefer', 'Prefer my homebrew'], ['only', 'Only my homebrew']].map(([k, v]) => h('option', { value: k, selected: k === o.homebrewMode, text: v }))) : null;
+  const roll = () => {
+    if (!CD.lootEmpty(enc.loot) && !confirm('Roll new loot in place of what is here? Any changes you made to it are lost.')) return;
+    const g = generateLoot(optsOf());
+    write({ coins: g.coins, lines: g.lines, seed: g.seed });
+  };
+  const coins = COIN_KEYS.map((k) => h('label', { class: 'coin-input' },
+    h('input', { type: 'number', id: `lvCoin-${k}`, min: 0, value: p.coins[k] || 0, 'aria-label': `${k} in the loot`,
+      onchange: (e) => write({ coins: { ...pile().coins, [k]: Math.max(0, parseInt(e.target.value, 10) || 0) } }) }), ` ${k}`));
+  const setLine = (i, change) => write({ lines: pile().lines.map((l, k) => (k === i ? { ...l, ...change } : l)) });
+  const list = h('ol', { class: 'gen-lines', id: 'lvLines' }, p.lines.map((l, i) => h('li', { class: `gen-line ${l.kind}`, 'data-i': String(i) },
+    h('span', { class: `grade ${l.kind === 'magic' ? 'rare' : l.kind === 'hook' ? 'house' : 'fine'}`, text: lootKindLabel[l.kind] || l.kind }),
+    h('input', { type: 'number', class: 'gl-qty', min: 1, value: l.qty || 1, title: 'How many', 'aria-label': 'How many', onchange: (e) => setLine(i, { qty: Math.max(1, parseInt(e.target.value, 10) || 1) }) }),
+    h('div', { class: 'gl-main' },
+      l.kind === 'magic' && l.magic
+        ? h('div', {}, h('strong', { text: l.magic.name }), ` (${l.magic.rarity}${l.magic.homebrewId ? ', homebrew' : ''}, ${formatPrice(l.magic.value || 0)})`,
+          h('small', { text: `Players will see: “${l.magic.label}. ${l.magic.unidentified}”` }))
+        : h('input', { type: 'text', class: 'lv-name', value: l.name, maxlength: 120, placeholder: 'What is it?', 'aria-label': 'What it is', onchange: (e) => setLine(i, { name: e.target.value }) }),
+      l.kind === 'gem' || l.kind === 'art' ? h('small', { text: `${formatPrice(l.value || 0)} each` }) : null),
+    h('button', { class: 'linklike', type: 'button', text: '↻', title: 'Reroll this line', onclick: () => write({ lines: pile().lines.map((x, k) => (k === i ? { ...rerollLine(x, optsOf()), id: x.id } : x)) }) }),
+    h('button', { class: 'linklike lv-del', type: 'button', text: '×', title: 'Take it out', onclick: () => write({ lines: pile().lines.filter((_, k) => k !== i) }) }))));
+  const addMagic = h('select', { id: 'lvAddMagic', 'aria-label': 'Add a specific magic item', onchange: (e) => {
+    const [src, key] = e.target.value.split(':');
+    if (!key) return;
+    const m = src === 'hb' ? S.magicItems.find((x) => x.id === key) : SRD_MAGIC.find((x) => x.name === key);
+    if (m) write({ lines: [...pile().lines, { id: `add-${Date.now()}`, kind: 'magic', qty: 1, name: m.name, value: Number(m.value) || 0,
+      magic: { name: m.name, rarity: m.rarity, type: m.type || 'wondrous', label: m.label || 'A curious item', unidentified: m.unidentified || '', detail: m.detail || '', value: Number(m.value) || 0, homebrewId: src === 'hb' ? m.id : '' } }] });
+  } },
+  h('option', { value: '', text: '+ Add a specific magic item…' }),
+  S.magicItems.length ? h('optgroup', { label: 'My homebrew' }, S.magicItems.map((m) => h('option', { value: `hb:${m.id}`, text: `${m.name} (${m.rarity})` }))) : null,
+  h('optgroup', { label: 'SRD' }, SRD_MAGIC.map((m) => h('option', { value: `srd:${m.name}`, text: `${m.name} (${m.rarity})` }))));
+  const total = coinValue(p.coins) + p.lines.reduce((n, l) => n + (Number(l.value) || 0) * (l.qty || 1), 0);
+  return h('div', { class: 'cb-loot', id: 'pvLoot' },
+    h('p', { class: 'muted', text: 'What the party finds when this fight is won. Roll it, build it by hand, or both. It stays hidden until you hand it out from the Fight tab.' }),
+    h('div', { class: 'row gen-pickers' }, field('Party level', level), field('How much', mode)),
+    h('div', { class: 'row gen-pickers' }, field('Where it’s found', setting), hb ? field('Magic items', hb) : null),
+    h('div', { class: 'row' },
+      h('button', { class: 'btn small', id: 'lvRoll', type: 'button', text: enc.loot ? '↻ Roll it again' : 'Roll loot', onclick: roll }),
+      enc.loot ? h('button', { class: 'linklike', id: 'lvClear', type: 'button', text: 'take the loot away', onclick: () => { if (confirm('Take all the loot off this fight?')) savePrep(CD.encounterClearLoot(cur()), enc.id); } }) : null),
+    h('div', { class: 'field' }, h('span', { text: 'Coins' }), h('div', { class: 'row coin-row' }, coins)),
+    h('div', { class: 'field' }, h('span', { text: `Items (${p.lines.length})` }), list,
+      h('div', { class: 'row' }, h('button', { class: 'btn small ghost', id: 'lvAddLine', type: 'button', text: '+ Add a line',
+        onclick: () => write({ lines: [...pile().lines, { id: `add-${Date.now()}`, kind: 'gear', qty: 1, name: '', value: 0 }] }) }), addMagic)),
+    CD.lootEmpty(enc.loot) ? null : h('p', { class: 'muted', id: 'lvWorth', text: `Worth about ${formatPrice(total)} (magic items at their listed value).` }),
+    enc.loot?.given ? h('p', { class: 'cb-lootgiven', id: 'lvGiven' }, `Handed out on ${new Date(enc.loot.given).toLocaleDateString()}. `,
+      h('button', { class: 'linklike', id: 'lvUngive', type: 'button', text: 'mark it as not handed out', onclick: () => savePrep(CD.encounterLootUngiven(cur()), enc.id) })) : null,
+    lootHandoutBox(enc));
+}
+
+// Handing it out: who gets what, then one press. The same choices as the loot generator: the party's Loot, one character, or each thing to
+// someone different, with the coins shared evenly if you like. Everything goes in one all-or-nothing step.
+function lootHandoutBox(enc) {
+  if (CD.lootEmpty(enc.loot)) return null;
+  if (CB.lootOpen !== enc.id) {
+    return h('button', { class: 'btn small gold', id: 'cbLootOpen', type: 'button', text: 'Hand out the loot',
+      onclick: () => { CB.lootOpen = enc.id; CB.give = { to: '', coinsTo: '', splitAmong: null, lineTo: {} }; renderCombat(); } });
+  }
+  const g = (CB.give ||= { to: '', coinsTo: '', splitAmong: null, lineTo: {} }), pile = enc.loot, people = S.backpacks.length > 0;
+  const lines = CD.lootLines(pile);
+  const d = { coins: pile.coins, coinsTo: g.coinsTo, splitAmong: g.splitAmong, lines: lines.map((l) => ({ ...l, to: g.lineTo[l.id] || '' })) };
+  const plan = lootPlan(d, g.to);
+  const toAll = h('select', { id: 'hoTo', 'aria-label': 'Everything goes to', onchange: (e) => { g.to = e.target.value; renderCombat(); } },
+    [h('option', { value: '', text: 'The party’s Loot (shared)' }), ...sortedBackpacks().map((b) => h('option', { value: b.uid, selected: g.to === b.uid, text: `${b.owner || 'A player'}’s backpack` }))]);
+  const hasCoins = cpOf(pile.coins) > 0;
+  const give = async (e) => {
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    try {
+      await dropLoot(lootPlan(d, g.to), enc.name);
+      const keys = [...plan.keys()];
+      toast(keys.length === 1 && keys[0] ? `Added to ${backpackOf(keys[0]).owner}’s backpack.` : keys.some(Boolean) ? 'Handed out: ' + keys.map((k) => (k ? backpackOf(k).owner : 'the party’s Loot')).join(', ') + '.' : 'Added to the party’s Loot.');
+      CB.lootOpen = null; CB.give = null;
+      await savePrep(CD.encounterLootGiven(S.encounters.find((x) => x.id === enc.id) || enc), enc.id);
+    } catch (err) { toast('Could not give it out: ' + err.message); btn.disabled = false; }
+  };
+  return h('div', { class: 'cb-handout', id: 'cbHandout' },
+    h('strong', { text: `Hand out the loot from “${enc.name}”` }),
+    people ? h('div', { class: 'cb-ho-row' }, h('span', { text: 'Everything goes to' }), toAll) : null,
+    people && hasCoins ? h('div', { class: 'cb-ho-row' }, h('span', { text: `The coins (${coinText(pile.coins)}) go to` }),
+      recipientSelect(g.coinsTo, 'As chosen above', (v) => { g.coinsTo = v; if (v === 'split' && !g.splitAmong) g.splitAmong = S.backpacks.map((b) => b.uid); renderCombat(); },
+        [h('option', { value: 'split', selected: g.coinsTo === 'split', text: 'Shared evenly between…' })])) : null,
+    people && hasCoins && g.coinsTo === 'split' ? h('div', { class: 'split-who' }, sortedBackpacks().map((b) => h('label', { class: 'check' },
+      h('input', { type: 'checkbox', checked: (g.splitAmong || []).includes(b.uid), onchange: (e) => { const set = new Set(g.splitAmong || []); if (e.target.checked) set.add(b.uid); else set.delete(b.uid); g.splitAmong = [...set]; renderCombat(); } }),
+      ` ${b.owner || 'A player'}`))) : null,
+    people && lines.length ? h('ul', { class: 'cb-ho-lines' }, lines.map((l) => h('li', { class: 'cb-ho-line' },
+      h('span', { text: lootLineName(l) }),
+      recipientSelect(g.lineTo[l.id] || '', 'As chosen above', (v) => { g.lineTo[l.id] = v; renderCombat(); })))) : null,
+    h('div', { class: 'drop-summary', id: 'hoSummary' }, h('strong', { text: 'Who gets what' }),
+      plan.size ? h('ul', {}, [...plan].map(([key, share]) => h('li', {}, h('b', { text: key ? backpackOf(key).owner : 'The party’s Loot' }), ': ',
+        [cpOf(share.coins) ? coinText(share.coins) : '', ...share.lines.map(lootLineName)].filter(Boolean).join(', ')))) : h('p', { class: 'muted', text: 'Nothing to give out.' })),
+    h('div', { class: 'row' },
+      h('button', { class: 'btn gold', id: 'cbLootGive', type: 'button', text: plan.size > 1 || [...plan.keys()].some(Boolean) ? 'Give it out now' : 'Give to the party now', disabled: !plan.size, onclick: give }),
+      h('button', { class: 'btn small ghost', id: 'cbLootCancel', type: 'button', text: 'Not yet', onclick: () => { CB.lootOpen = null; CB.give = null; renderCombat(); } })));
+}
+
+// On the Fight tab: the loot of the fight being run, or the one that has just ended, with the button to hand it out.
+function lootBar() {
+  const s = S.combat, ref = s.fight || s.over, enc = ref && S.encounters.find((x) => x.id === ref.id);
+  if (!enc || CD.lootEmpty(enc.loot)) return null;
+  const done = !!enc.loot.given, over = !s.fight, brief = CD.lootBrief(enc.loot);
+  return h('div', { class: `cb-lootbar${over ? ' over' : ''}${done ? ' done' : ''}`, id: 'cbLootBar' },
+    h('div', { class: 'cb-lootline' },
+      h('b', { text: done ? 'The loot is handed out.' : over ? `The fight is over. Loot from “${enc.name}”:` : 'Loot for this fight:' }),
+      done ? null : h('span', { id: 'cbLootBrief', text: brief }),
+      done ? h('button', { class: 'linklike', id: 'cbLootAgain', type: 'button', text: 'hand it out again', onclick: () => savePrep(CD.encounterLootUngiven(enc), enc.id) }) : null),
+    done ? null : lootHandoutBox(enc));
+}
+
 // ── preparing fights (the Prep tab) ─────────────────────────────────
 // Fights are made and kept here, as many as the session needs: their name, their players and their enemies. The Fight tab only runs
 // the one you pick (Run), and Clear empties it again without touching any of these. Every change is kept as it is made.
@@ -5646,7 +5780,7 @@ function savePrep(next, id) {
   S.encounters = prepSorted(S.encounters.map((x) => (x.id === id ? { id, ...next } : x)));
   setPrepStatus('Saving…');
   renderCombat();
-  return S.store.saveEncounter({ name: next.name, players: next.players || [], groups: next.groups, items: next.items }, id)
+  return S.store.saveEncounter({ name: next.name, players: next.players || [], groups: next.groups, items: next.items, loot: next.loot || null }, id)
     .then(() => setPrepStatus('✓ Saved'))
     .catch((e) => { setPrepStatus('Not saved'); toast('Could not save: ' + e.message); });
 }
@@ -5675,7 +5809,8 @@ const encLine = (enc) => {
   const rows = CD.encounterSummary(enc), xp = CD.encounterXp(enc), pl = enc.players?.length || 0;
   const foes = rows.filter((r) => r.side === 'enemy'), al = rows.filter((r) => r.side === 'ally').reduce((t, r) => t + r.count, 0);
   const body = foes.length ? `${foes.map((r) => (r.count > 1 ? `${r.count} ${r.base}` : r.base)).join(', ')}${xp ? ` · ${xp} XP` : ''}` : 'No enemies yet';
-  return `${body} · ${pl} player${pl === 1 ? '' : 's'}${al ? ` · ${al} ${al === 1 ? 'ally' : 'allies'}` : ''}`;
+  const loot = CD.lootBrief(enc.loot);
+  return `${body} · ${pl} player${pl === 1 ? '' : 's'}${al ? ` · ${al} ${al === 1 ? 'ally' : 'allies'}` : ''}${loot ? ` · loot: ${enc.loot.given ? 'handed out' : loot}` : ''}`;
 };
 const deletePrep = async (enc) => {
   if (!confirm(`Delete “${enc.name}”? This cannot be undone.`)) return;
@@ -5798,6 +5933,7 @@ function prepBuilder(enc) {
     h('h4', { class: 'cb-sub', text: 'Allies in this fight' }),
     friends.length ? h('div', { class: 'cb-preplist', id: 'pvAllies' }, ...friends.map(line)) : h('p', { class: 'muted', id: 'pvNoAllies', text: 'No allies. Guards, a captain, a hired sword, an animal: switch “Add as” to Ally and add them from the lists below. You run them; they fight on the players’ side.' }),
     ...(enc.groups.length ? [h('h4', { class: 'cb-sub', text: 'Groups (name and colour)' }), h('div', { class: 'cb-preplist', id: 'pvGroups' }, ...enc.groups.map(groupLine))] : []),
+    h('h4', { class: 'cb-sub', text: 'Loot' }), lootEditor(enc, cur),
     h('h4', { class: 'cb-sub', text: 'Add creatures' }), sideSw,
     ...enemyBrowser({ onAdd: add }), quick);
 }

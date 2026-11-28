@@ -1458,6 +1458,18 @@ label.cb-opt { flex-wrap: nowrap; align-items: flex-start; }
 /* ─── preparing fights ─── */
 .cb-running { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; margin-bottom: 8px; padding: 5px 10px; border: 1px solid #b07a00; border-left-width: 5px; border-radius: 6px; background: rgba(217, 168, 43, .18); }
 .cb-running b { font: 700 16px var(--f-head); }
+/* the loot of a fight: a bar on the Fight tab, and the choices for handing it out */
+.cb-lootbar { display: flex; flex-direction: column; gap: 6px; margin-bottom: 8px; padding: 6px 10px; border: 1px solid #8a6a1f; border-left-width: 5px; border-radius: 6px; background: rgba(217, 168, 43, .12); }
+.cb-lootbar.over { background: rgba(217, 168, 43, .28); }
+.cb-lootbar.done { background: rgba(79, 122, 53, .12); border-color: #4f7a35; }
+.cb-lootline { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; }
+.cb-handout { display: flex; flex-direction: column; gap: 6px; }
+.cb-ho-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.cb-ho-row .gl-to, .cb-ho-row select, .cb-ho-line .gl-to { min-width: 0; max-width: 260px; padding: 3px 4px; font-size: 14px; }
+.cb-ho-lines { list-style: none; margin: 0; padding: 0; }
+.cb-ho-line { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 10px; padding: 3px 0; border-bottom: 1px solid rgba(90, 60, 25, .14); }
+.cb-loot { display: flex; flex-direction: column; gap: 6px; }
+.cb-lootgiven { margin: 0; font-size: 15px; color: var(--ink-faint); }
 .cb-mine > summary, .cb-starter > summary { cursor: pointer; }
 .cb-builder { display: flex; flex-direction: column; gap: 8px; }
 .cb-builder-head { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }

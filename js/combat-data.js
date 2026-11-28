@@ -102,7 +102,7 @@ const normSaves = (s) => ({ on: !!s?.on, ok: clamp(int(s?.ok) ?? 0, 0, 3), bad: 
 
 // sheet: what is remembered about each player between fights (their most hit points, how hurt they are, their armor), so the
 // numbers are there when they are added to the next fight.
-export const newCombat = () => ({ round: 0, started: false, turn: null, groups: [], combatants: [], log: [], level: null, share: false, showHealth: true, showEnemies: false, xpEarned: 0, sheet: [], fight: null });
+export const newCombat = () => ({ round: 0, started: false, turn: null, groups: [], combatants: [], log: [], level: null, share: false, showHealth: true, showEnemies: false, xpEarned: 0, sheet: [], fight: null, over: null });
 const normSheet = (a) => {
   const seen = new Set();
   return (Array.isArray(a) ? a : []).filter((e) => e && e.name && !seen.has(String(e.name).trim().toLowerCase()) && seen.add(String(e.name).trim().toLowerCase())).slice(0, 40).map((e) => {
@@ -132,7 +132,8 @@ export function normalizeCombat(raw) {
   const level = int(c.level);
   return { round: Math.max(0, int(c.round) ?? 0), started: !!c.started, turn: typeof c.turn === 'string' ? c.turn : null, groups, combatants, log,
     level: level != null && level >= 1 && level <= 20 ? level : null, share: !!c.share, showHealth: c.showHealth !== false, showEnemies: c.showEnemies === true, xpEarned: Math.max(0, int(c.xpEarned) ?? 0), sheet: normSheet(c.sheet),
-    fight: c.fight && typeof c.fight === 'object' && text(c.fight.name, 60) ? { id: text(c.fight.id, 60), name: text(c.fight.name, 60) } : null };
+    fight: c.fight && typeof c.fight === 'object' && text(c.fight.name, 60) ? { id: text(c.fight.id, 60), name: text(c.fight.name, 60) } : null,
+    over: c.over && typeof c.over === 'object' && text(c.over.name, 60) ? { id: text(c.over.id, 60), name: text(c.over.name, 60) } : null };
 }
 
 // Keep what is remembered about the players up to date with the fight. A player with nothing set is forgotten.
@@ -470,7 +471,9 @@ export function endCombat(state, { keepPlayers = true } = {}) {
   const s = clone(state);
   if (s.started) say(s, `Combat ends after ${s.round} round${s.round === 1 ? '' : 's'}`); else s.log = [];
   s.combatants = keepPlayers ? s.combatants.filter((x) => x.kind === 'player').map((x) => ({ ...x, init: null, group: null, conds: [], react: false, temp: 0, saves: { ...x.saves, ok: 0, bad: 0 } })) : [];
-  s.groups = []; s.round = 0; s.started = false; s.turn = null; s.xpEarned = 0; s.fight = null;
+  s.groups = []; s.round = 0; s.started = false; s.turn = null; s.xpEarned = 0;
+  s.over = keepPlayers && s.fight ? { id: s.fight.id, name: s.fight.name } : null;   // the fight that just ended, so its loot can still be handed out
+  s.fight = null;
   return s;
 }
 
@@ -652,6 +655,48 @@ export function encounterFrom(state, name) {
     items: enemies.map((x) => ({ side: x.kind === 'ally' ? 'ally' : 'enemy', name: x.name, color: x.color, ac: x.ac, hp: x.max ?? x.hp, mod: x.mod, attacks: x.attacks, text: x.text, cr: x.cr, hpDice: '', group: x.group,
       uses: x.uses.map((u) => ({ name: u.name, max: u.max, recharge: u.recharge, reset: u.reset })) })) };
 }
+// ── loot attached to a prepared fight ───────────────────────────────
+// A pile of coins and things, rolled or built by hand while preparing, and handed out when the fight is over: { coins, lines, opts, seed, given }.
+// lines: { id, kind: gem | art | gear | hook | magic, name, value, qty, magic? }. A magic line carries what it really is (this lives in the DM's
+// own fights, so the players never see it until it is handed out, and then only as the unidentified thing).
+export const LOOT_KINDS = ['gem', 'art', 'gear', 'hook', 'magic'];
+const LOOT_MODES = ['individual', 'hoard'], LOOT_MIX = ['mix', 'prefer', 'only'];
+const num = (v, max) => { const n = Number(v); return Number.isFinite(n) ? clamp(Math.round(n * 100) / 100, 0, max) : 0; };
+export function normalizeLoot(raw) {
+  const l = raw && typeof raw === 'object' ? raw : null;
+  if (!l) return null;
+  const coins = Object.fromEntries(['cp', 'sp', 'gp', 'pp'].map((k) => [k, clamp(Math.floor(Number(l.coins?.[k])) || 0, 0, 100000000)]));
+  const seen = new Set();
+  const lines = (Array.isArray(l.lines) ? l.lines : []).filter((x) => x && LOOT_KINDS.includes(x.kind)).slice(0, 60).map((x, i) => {
+    let id = text(x.id, 60) || `l${i}-${rid()}`;
+    while (seen.has(id)) id += 'x';
+    seen.add(id);
+    const m = x.kind === 'magic' && x.magic && typeof x.magic === 'object' ? x.magic : null;
+    return { id, kind: x.kind, name: text(m ? m.name : x.name, 120), value: num(x.value, 100000000), qty: clamp(Math.floor(Number(x.qty)) || 1, 1, 999),
+      ...(m ? { magic: { name: text(m.name, 120), rarity: text(m.rarity, 20), type: text(m.type, 20) || 'wondrous', label: text(m.label, 160) || 'A curious item', unidentified: text(m.unidentified, 400),
+        detail: text(m.detail, 800), value: num(m.value, 100000000), homebrewId: text(m.homebrewId, 60) } } : {}) };
+  });   // (a line still being typed has no name yet: it is kept, and left out of what is counted and handed out)
+  const o = l.opts && typeof l.opts === 'object' ? l.opts : {};
+  const level = int(o.level);
+  const opts = { level: level != null && level >= 1 && level <= 20 ? level : 3, mode: LOOT_MODES.includes(o.mode) ? o.mode : 'individual', setting: text(o.setting, 20) || 'lair', homebrewMode: LOOT_MIX.includes(o.homebrewMode) ? o.homebrewMode : 'mix' };
+  const given = int(l.given);
+  return { coins, lines, opts, seed: text(l.seed, 40), given: given && given > 0 ? given : null };
+}
+export const lootLines = (loot) => (normalizeLoot(loot)?.lines || []).filter((x) => x.name || x.magic);
+export const lootEmpty = (loot) => { const l = normalizeLoot(loot); return !l || (!lootLines(l).length && !['cp', 'sp', 'gp', 'pp'].some((k) => l.coins[k])); };
+// "120 gp, 2 items" (a magic item counts as one and is not named: the same wording is safe anywhere)
+export function lootBrief(loot) {
+  const l = normalizeLoot(loot);
+  if (!l || lootEmpty(l)) return '';
+  const coins = ['pp', 'gp', 'sp', 'cp'].filter((k) => l.coins[k]).map((k) => `${l.coins[k].toLocaleString('en-US')} ${k}`).join(' ');
+  const n = lootLines(l).reduce((t, x) => t + x.qty, 0);
+  return [coins, n ? `${n} item${n === 1 ? '' : 's'}` : ''].filter(Boolean).join(', ');
+}
+export const encounterSetLoot = (enc, loot) => { const e = normalizeEncounter(enc); return normalizeEncounter({ ...e, loot }); };
+export const encounterClearLoot = (enc) => { const { loot: _l, ...e } = normalizeEncounter(enc); return e; };
+export const encounterLootGiven = (enc, at = Date.now()) => { const e = normalizeEncounter(enc); return e.loot ? normalizeEncounter({ ...e, loot: { ...e.loot, given: at } }) : e; };
+export const encounterLootUngiven = (enc) => { const e = normalizeEncounter(enc); return e.loot ? normalizeEncounter({ ...e, loot: { ...e.loot, given: null } }) : e; };
+
 export function normalizeEncounter(raw) {
   const e = raw && typeof raw === 'object' ? raw : {};
   const gids = new Set();
@@ -663,7 +708,9 @@ export function normalizeEncounter(raw) {
     uses: normUses(x.uses).map(({ name, max, recharge, reset }) => ({ name, max, recharge, reset })) }));
   const seenPlayers = new Set();
   const players = (Array.isArray(e.players) ? e.players : []).map((p) => text(typeof p === 'string' ? p : p?.name, 80)).filter((p) => p && !seenPlayers.has(p.toLowerCase()) && seenPlayers.add(p.toLowerCase())).slice(0, 40);
-  return { name: text(e.name, 60), players, groups, items };
+  const loot = normalizeLoot(e.loot);
+  const hasLoot = loot && (loot.lines.length || ['cp', 'sp', 'gp', 'pp'].some((k) => loot.coins[k]));   // (a pile with only a line still being typed is kept)
+  return { name: text(e.name, 60), players, groups, items, ...(hasLoot ? { loot } : {}) };
 }
 // Bring a saved fight into the current one: fresh copies, numbered if the same enemy is already there, with the same groups.
 export function loadEncounter(state, enc, { rollHp = false, rng = Math.random } = {}) {
