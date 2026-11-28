@@ -81,6 +81,17 @@ button:disabled { cursor: default; }
 }
 .icon-btn svg { width: 20px; height: 20px; fill: none; stroke: var(--gold-hi); stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 #torchBtn svg, #editBtn svg { fill: var(--gold-hi); stroke: none; }
+#torchBtn svg path:first-child, #editBtn svg path:first-child { stroke: none; }
+#editBtn svg path:last-child { stroke: #26170e; }
+#torchBtn svg path:last-child { fill: var(--gold-hi); stroke: var(--gold-hi); stroke-width: 1.2; }
+/* the icons: a gold outline over a faint gold fill, with solid touches, engraved a little into a double-ringed button */
+.icon-btn svg .f { fill: rgba(240, 213, 150, .26); }
+.icon-btn svg .s { fill: var(--gold-hi); stroke: none; }
+.topbar .icon-btn svg { filter: drop-shadow(0 1px 0 rgba(0, 0, 0, .65)); stroke-width: 1.5; }
+.topbar .icon-btn { box-shadow: inset 0 0 0 2px #1c110a, inset 0 0 0 3px rgba(201, 164, 92, .42), inset 0 1px 0 rgba(255, 220, 160, .15), 0 2px 7px rgba(0, 0, 0, .5); }
+.topbar .icon-btn:hover { border-color: #fff0c4; box-shadow: inset 0 0 0 2px #1c110a, inset 0 0 0 3px rgba(240, 213, 150, .75), 0 0 14px rgba(240, 190, 100, .45), 0 2px 7px rgba(0, 0, 0, .5); }
+.topbar .icon-btn:hover svg { stroke: #fff0c4; }
+.topbar .icon-btn:hover svg .f { fill: rgba(255, 240, 196, .34); }
 .icon-btn:hover { transform: translateY(-1px); border-color: var(--gold-hi); }
 .icon-btn.on { box-shadow: 0 0 0 2px rgba(240, 213, 150, .35), 0 0 18px var(--glow); border-color: var(--gold-hi); background: radial-gradient(circle at 35% 30%, #7a4c22, #3a2210); }
 .icon-btn.small { width: 32px; height: 32px; }
