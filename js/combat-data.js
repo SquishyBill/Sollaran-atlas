@@ -203,7 +203,7 @@ export function parseStatBlock(raw) {
 // ── building the fight ──────────────────────────────────────────────
 
 const clone = (s) => normalizeCombat(JSON.parse(JSON.stringify(s)));
-const baseName = (n) => n.replace(/\s+\d+$/, '');
+export const baseName = (n) => n.replace(/\s+\d+$/, '');
 // A line in the fight's log, but only once the fight has started.
 const say = (s, t) => { if (s.started) { s.log.push({ r: s.round, t: text(t, 200) }); if (s.log.length > 300) s.log.splice(0, s.log.length - 300); } };
 const own = (n) => (/s$/i.test(n) ? `${n}’` : `${n}’s`);
@@ -793,6 +793,22 @@ const patchGroup = (enc, gid, fn) => { const e = normalizeEncounter(enc); return
 export const encounterRecolorGroup = (enc, gid, color) => patchGroup(enc, gid, (g) => ({ ...g, color: colorId(color) }));
 export const encounterRenameGroup = (enc, gid, name) => patchGroup(enc, gid, (g) => ({ ...g, name: text(name, 60) || g.name }));
 export const encounterUngroup = (enc, gid) => { const e = normalizeEncounter(enc); return normalizeEncounter({ ...e, groups: e.groups.filter((g) => g.id !== gid), items: e.items.map((i) => (i.group === gid ? { ...i, group: null } : i)) }); };
+// Giving one creature of a prepared fight a name of its own (the marine captain is Captain Maren Voss). It keeps everything else it has; it
+// becomes a line of its own in the fight. A name may not end in a number, because the numbering (Goblin 2, Goblin 3) is the tracker's
+// own and a name like that would be renumbered when the fight runs; and no two on one side may share a name.
+export function encounterNameError(enc, index, name) {
+  const e = normalizeEncounter(enc), it = e.items[index], n = text(name, 80);
+  if (!it) return 'That creature is no longer in the fight.';
+  if (!n) return 'Type a name.';
+  if (/\s\d+$/.test(n)) return 'A name cannot end in a number: the tracker adds those itself (Goblin 2, Goblin 3).';
+  if (e.items.some((o, i) => i !== index && o.side === it.side && o.name.toLowerCase() === n.toLowerCase())) return `There is already a ${n} on that side.`;
+  return '';
+}
+export function encounterRenameItem(enc, index, name) {
+  const e = normalizeEncounter(enc);
+  if (encounterNameError(e, index, name)) return e;
+  return normalizeEncounter({ ...e, items: e.items.map((it, i) => (i === index ? { ...it, name: text(name, 80) } : it)) });
+}
 // One kind of creature (on one side) in one group, if there are two or more of them not in a group yet.
 export function encounterGroupBase(enc, base, side = 'enemy', name = '') {
   const e = normalizeEncounter(enc), sd = side === 'ally' ? 'ally' : 'enemy';

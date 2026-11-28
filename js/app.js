@@ -4956,7 +4956,7 @@ const CB = {
   undo: [], cond: null, useForm: null, optsOpen: false, published: null, lastTurn: null, turnStart: Date.now(), keys: false, seen: false,
   pubStatus: null, rollHp: lsGet('atlas-combat-rollhp') === '1', timerOn: lsGet('atlas-combat-timer') === '1',
   timerSecs: Math.max(5, Math.min(600, Number(lsGet('atlas-combat-secs')) || 60)),
-  prep: null, pvPick: null, pendingInit: new Map(), scrollTurn: false, rotate: lsGet('atlas-combat-rotate') !== '0', folded: new Set((() => { try { return JSON.parse(lsGet('atlas-combat-folded') || '[]'); } catch { return []; } })()), prepStatus: '✓ Saved', lootFor: null, lootOpts: null, lootOpen: null, give: null, addSide: lsGet('atlas-combat-side') === 'ally' ? 'ally' : 'enemy', mineOpen: lsGet('atlas-combat-mine-open') !== '0',
+  prep: null, pvPick: null, pendingInit: new Map(), scrollTurn: false, rotate: lsGet('atlas-combat-rotate') !== '0', folded: new Set((() => { try { return JSON.parse(lsGet('atlas-combat-folded') || '[]'); } catch { return []; } })()), prepStatus: '✓ Saved', lootFor: null, lootOpts: null, lootOpen: null, give: null, pvNames: null, addSide: lsGet('atlas-combat-side') === 'ally' ? 'ally' : 'enemy', mineOpen: lsGet('atlas-combat-mine-open') !== '0',
 };
 const CB_OPEN_KEY = 'atlas-combat-open';
 const trackerMode = () => new URLSearchParams(location.search).has('tracker');
@@ -5487,7 +5487,7 @@ function memberRow(x, { slot, inGroup, cur } = {}) {
     h('div', { class: 'cb-line1' },
       inGroup ? null : pick,
       cur && !inGroup ? h('span', { class: 'cb-mark', text: '▶' }) : null,
-      h('button', { class: 'cb-name linklike', type: 'button', title: 'Rename', text: x.name, onclick: () => { const n = prompt('Name', x.name); if (n?.trim()) saveCombat(CD.renameCombatant(S.combat, x.id, n)); } }),
+      h('button', { class: 'cb-name linklike cb-renamable', type: 'button', title: 'Click to give it a name of its own', text: x.name, onclick: () => { const n = prompt('Name', x.name); if (n?.trim()) saveCombat(CD.renameCombatant(S.combat, x.id, n)); } }),
       x.kind === 'player' ? h('span', { class: 'cb-chip pc', text: 'Player' }) : null,
       x.kind === 'ally' ? h('span', { class: 'cb-chip ally', title: 'Fights on the players’ side. You run it.', text: 'Ally' }) : null,
       down || ko ? h('span', { class: 'cb-chip down', text: 'Down' }) : null,
@@ -5875,15 +5875,29 @@ function prepBuilder(enc) {
   // enemies
   const line = (r) => {
     const key = `${r.side}:${r.base}`;
+    const mine = enc.items.map((it, i) => ({ it, i })).filter(({ it }) => it.side === r.side && CD.baseName(it.name) === r.base);
     const row = h('div', { class: `cb-prepline${r.side === 'ally' ? ' ally' : ''}`, 'data-base': r.base, 'data-side': r.side, style: `--c:${CD.colorHex(r.color)}` },
       r.gid ? null : h('button', { class: 'cb-dot pv-dot', type: 'button', title: 'Colour', 'aria-label': `Colour of ${r.base}`, onclick: () => { CB.pvPick = CB.pvPick === key ? null : key; renderCombat(); } }),
       h('b', { class: 'cb-name', text: r.base }), h('span', { class: 'cb-count', text: `× ${r.count}` }), r.group ? h('small', { class: 'cb-grpname', text: `group: ${r.group}` }) : null,
       h('span', { class: 'cb-prepbtns' },
         !r.gid && r.count > 1 ? h('button', { class: 'linklike pv-group', type: 'button', text: 'group them', title: 'One initiative and one turn for all of them', onclick: () => savePrep(CD.encounterGroupBase(cur(), r.base, r.side), enc.id) }) : null,
+        h('button', { class: 'linklike pv-rename', type: 'button', text: 'rename', title: 'Give it a name of its own (a captain, a villain with a real name)', 'aria-expanded': String(CB.pvNames === key),
+          onclick: () => { CB.pvNames = CB.pvNames === key ? null : key; renderCombat(); } }),
         h('button', { class: 'cb-use-btn pv-less', type: 'button', title: 'One fewer', 'aria-label': `One fewer ${r.base}`, text: '−', onclick: () => savePrep(CD.encounterAdjust(cur(), r.base, -1, r.side), enc.id) }),
         h('button', { class: 'cb-use-btn pv-more', type: 'button', title: 'One more', 'aria-label': `One more ${r.base}`, text: '+', onclick: () => savePrep(CD.encounterAdjust(cur(), r.base, 1, r.side), enc.id) }),
         h('button', { class: 'linklike pv-remove', type: 'button', text: 'remove', onclick: () => savePrep(CD.encounterRemove(cur(), r.base, r.side), enc.id) })));
-    return h('div', { class: 'cb-prepitem' }, row, CB.pvPick === key ? swatches(r.color, (c) => { CB.pvPick = null; savePrep(CD.encounterRecolorBase(cur(), r.base, r.side, c), enc.id); }) : null);
+    const names = CB.pvNames !== key ? null : h('div', { class: 'cb-pvnames', id: 'pvNames' }, mine.map(({ it, i }) => {
+      const nm = h('input', { type: 'text', class: 'pv-nm', maxlength: 80, value: it.name, 'aria-label': `Name of ${it.name}` });
+      nm.addEventListener('change', () => {
+        const v = nm.value.trim(), err = v === it.name ? '' : CD.encounterNameError(cur(), i, v);
+        if (!v || v === it.name) { nm.value = it.name; return; }
+        if (err) { toast(err); nm.value = it.name; return; }
+        CB.pvNames = `${r.side}:${CD.baseName(v)}`;   // it becomes a line of its own: keep its box open there
+        savePrep(CD.encounterRenameItem(cur(), i, v), enc.id);
+      });
+      return nm;
+    }));
+    return h('div', { class: 'cb-prepitem' }, row, names, CB.pvPick === key ? swatches(r.color, (c) => { CB.pvPick = null; savePrep(CD.encounterRecolorBase(cur(), r.base, r.side, c), enc.id); }) : null);
   };
   const groupLine = (g) => {
     const n = enc.items.filter((i) => i.group === g.id).length, key = `g:${g.id}`;
