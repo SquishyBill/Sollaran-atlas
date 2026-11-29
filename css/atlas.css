@@ -1182,14 +1182,24 @@ ol.gen-lines { list-style: none; padding: 0; margin: 4px 0 8px; }
 /* ─── the combat tracker (DM): a dock beside the map ─────────────── */
 :root { --combat-w: 440px; }
 .combat-dock {
-  position: fixed; top: calc(var(--bar) + 14px); left: 14px; bottom: 14px; width: min(var(--combat-w), calc(100vw - 28px)); z-index: 19;
+  position: fixed; top: calc(var(--bar) + 14px); right: 14px; bottom: 14px; width: min(var(--combat-w), calc(100vw - 28px)); z-index: 19;
   display: flex; flex-direction: column; background: var(--parchment); color: var(--ink); border-radius: 8px;
-  box-shadow: 0 0 0 1px rgba(90, 60, 25, .5), 0 0 0 6px #3b2415, 0 0 0 7px rgba(201, 164, 92, .55), 20px 20px 60px rgba(0, 0, 0, .55);
+  box-shadow: 0 0 0 1px rgba(90, 60, 25, .5), 0 0 0 6px #3b2415, 0 0 0 7px rgba(201, 164, 92, .55), -20px 20px 60px rgba(0, 0, 0, .55);
 }
 .combat-dock[hidden] { display: none; }
 .book { transition: right .38s var(--ease), left .38s var(--ease); }
-body.combat-open .book { left: calc(var(--combat-w) + 40px); }
-body.combat-open .flip.prev { left: calc(var(--combat-w) + 26px); }
+/* the dock lies over the map: the map does not move or change size. Only the previous-page arrow steps out from under it. */
+/* the tracker sits on the right. With the side panel open too, it steps in beside it. The next-page arrow steps out from under it. */
+@media (min-width: 761px) {
+  body.panel-open .combat-dock { right: calc(var(--panel-w) + 28px); }
+  body.combat-open:not(.combat-folded) .flip.next { right: calc(var(--combat-w) + 26px); }
+  body.combat-open:not(.combat-folded).panel-open .flip.next { right: calc(var(--panel-w) + var(--combat-w) + 40px); }
+}
+/* over a battle map the tracker sits just under the map's toolbar (so every tool stays reachable), and folds up to one small bar */
+@media (min-width: 761px) { body.battle-open .combat-dock { top: calc(var(--bar) + var(--bv-bar-h, 0px) + 10px); } }
+.combat-dock.collapsed { top: auto !important; bottom: 14px; left: auto; width: auto;   /* low in the corner, out of the way of the toolbar */ max-width: min(var(--combat-w), calc(100vw - 28px)); }
+.cb-head.cb-mini { border-bottom: 0; flex-wrap: nowrap; }
+.cb-mini .cb-mini-turn { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 #combatBtn.cb-live { box-shadow: 0 0 0 2px var(--wax), 0 0 12px rgba(180, 60, 40, .7); }
 #combatBtn.on { background: rgba(201, 164, 92, .25); }
 
@@ -1286,8 +1296,6 @@ body.combat-open .flip.prev { left: calc(var(--combat-w) + 26px); }
 
 @media (max-width: 760px) {
   .combat-dock { left: 8px; right: 8px; width: auto; top: calc(var(--bar) + 8px); bottom: 8px; z-index: 22; }
-  body.combat-open .book { left: 12px; }
-  body.combat-open .flip.prev { left: 8px; }
 }
 /* the tracker in a window of its own: nothing but the tracker */
 body.tracker-mode .topbar, body.tracker-mode .stage, body.tracker-mode .panel, body.tracker-mode #festBar, body.tracker-mode .scrim { display: none !important; }
@@ -1540,7 +1548,6 @@ label.cb-opt { flex-wrap: nowrap; align-items: flex-start; }
 .cb-maprow small { color: var(--ink-soft); }
 .battle-view { position: fixed; top: var(--bar); right: 0; bottom: 0; left: 0; z-index: 18; display: flex; flex-direction: column; background: #14100c; color: #f0dca8; }
 .battle-view[hidden] { display: none; }
-body.combat-open .battle-view { left: calc(var(--combat-w) + 40px); }
 .bv-bar { display: flex; flex-direction: column; gap: 6px; padding: 8px 12px; background: var(--leather-2); border-bottom: 1px solid rgba(201, 164, 92, .4); }
 .bv-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .bv-row[hidden] { display: none; }

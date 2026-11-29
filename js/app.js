@@ -4956,7 +4956,7 @@ const CB = {
   undo: [], cond: null, useForm: null, optsOpen: false, published: null, lastTurn: null, turnStart: Date.now(), keys: false, seen: false,
   pubStatus: null, rollHp: lsGet('atlas-combat-rollhp') === '1', timerOn: lsGet('atlas-combat-timer') === '1',
   timerSecs: Math.max(5, Math.min(600, Number(lsGet('atlas-combat-secs')) || 60)),
-  prep: null, pvPick: null, pendingInit: new Map(), scrollTurn: false, rotate: lsGet('atlas-combat-rotate') !== '0', folded: new Set((() => { try { return JSON.parse(lsGet('atlas-combat-folded') || '[]'); } catch { return []; } })()), prepStatus: '✓ Saved', lootFor: null, lootOpts: null, lootOpen: null, give: null, pvNames: null, addSide: lsGet('atlas-combat-side') === 'ally' ? 'ally' : 'enemy', mineOpen: lsGet('atlas-combat-mine-open') !== '0',
+  prep: null, pvPick: null, pendingInit: new Map(), scrollTurn: false, rotate: lsGet('atlas-combat-rotate') !== '0', folded: new Set((() => { try { return JSON.parse(lsGet('atlas-combat-folded') || '[]'); } catch { return []; } })()), prepStatus: '✓ Saved', lootFor: null, lootOpts: null, lootOpen: null, give: null, pvNames: null, collapsed: lsGet('atlas-combat-collapsed') === '1', addSide: lsGet('atlas-combat-side') === 'ally' ? 'ally' : 'enemy', mineOpen: lsGet('atlas-combat-mine-open') !== '0',
 };
 const CB_OPEN_KEY = 'atlas-combat-open';
 const trackerMode = () => new URLSearchParams(location.search).has('tracker');
@@ -5098,7 +5098,7 @@ function tickClock() {
 function openCombat(tab) {
   if (!isDM()) return;
   CB.open = true;
-  if (tab) CB.tab = tab;
+  if (tab) { CB.tab = tab; CB.collapsed = false; lsSet('atlas-combat-collapsed', '0'); }   // asked for a tab: show it
   $('#combatDock').hidden = false;
   document.body.classList.add('combat-open');
   lsSet(CB_OPEN_KEY, '1');
@@ -5133,6 +5133,10 @@ function renderCombat(fromRemote) {
   for (const id of [...CB.sel]) if (!live.has(id)) CB.sel.delete(id);
   if (CB.cond && !live.has(CB.cond)) CB.cond = null;
   if (CB.useForm && !live.has(CB.useForm)) CB.useForm = null;
+  const folded = CB.collapsed && !trackerMode();
+  dock.classList.toggle('collapsed', folded);
+  document.body.classList.toggle('combat-folded', folded);
+  if (folded) { dock.replaceChildren(collapsedBar()); return; }
   const scroll = dock.querySelector('.cb-body')?.scrollTop || 0;
   const view = CB.tab === 'enemy' ? enemyEditView() : CB.tab === 'library' ? libraryView() : CB.tab === 'maps' ? mapsView() : CB.tab === 'saved' ? prepView() : CB.tab === 'log' ? logView() : fightView();
   dock.replaceChildren(combatHead(), h('div', { class: 'cb-body' }, view));
@@ -5144,12 +5148,29 @@ function renderCombat(fromRemote) {
   }
 }
 
+// The tracker lies over the map. Folded up it is one small bar (round, whose turn, next turn), so the map under it can be seen and worked on.
+function setCombatFolded(on) {
+  CB.collapsed = !!on;
+  lsSet('atlas-combat-collapsed', on ? '1' : '0');
+  renderCombat();
+}
+function collapsedBar() {
+  const s = S.combat, cur = s.started ? CD.slots(s).find((x) => x.key === s.turn) : null;
+  return h('header', { class: 'cb-head cb-mini', id: 'cbMini' },
+    h('strong', { text: 'Combat' }),
+    s.started ? h('span', { class: 'cb-live-tag', text: `Round ${s.round}` }) : null,
+    cur ? h('span', { class: 'cb-mini-turn', id: 'cbMiniTurn', text: `${possessive(slotName(cur))} turn` }) : null,
+    s.started ? h('button', { class: 'btn small', id: 'cbMiniNext', type: 'button', text: 'Next ▶', title: 'Next turn', onclick: () => stepTurn(1) }) : null,
+    h('button', { class: 'icon-btn small', id: 'cbUnfold', type: 'button', title: 'Open the tracker again', 'aria-label': 'Open the tracker', 'aria-expanded': 'false', onclick: () => setCombatFolded(false) }, h('span', { text: '▾' })));
+}
+
 function combatHead() {
   const tab = (id, label) => h('button', { class: `cb-tab${CB.tab === id || (id === 'library' && CB.tab === 'enemy') ? ' on' : ''}`, id: `cbTab-${id}`, type: 'button', text: label, onclick: () => { CB.tab = id; CB.edit = null; renderCombat(); } });
   return h('header', { class: 'cb-head' },
     h('div', { class: 'cb-title' }, h('strong', { text: 'Combat' }), S.combat.started ? h('span', { class: 'cb-live-tag', text: `Round ${S.combat.round}` }) : null,
       S.combat.started && S.combat.share ? h('span', { class: 'cb-share-tag', id: 'cbShareTag', title: 'The players can see the turn order', text: 'players can see' }) : null),
     h('div', { class: 'cb-tabs' }, tab('fight', 'Fight'), tab('library', 'Creatures'), tab('saved', 'Prep'), tab('maps', 'Maps'), tab('log', 'Log')),
+    trackerMode() ? null : h('button', { class: 'icon-btn small', id: 'cbFold', type: 'button', title: 'Fold the tracker up to a small bar, to see more of the map', 'aria-label': 'Fold the tracker up', 'aria-expanded': 'true', onclick: () => setCombatFolded(true) }, h('span', { text: '▴' })),
     trackerMode() ? null : h('button', { class: 'icon-btn small', id: 'cbPop', type: 'button', title: 'Open the tracker in a window of its own, for a second screen', 'aria-label': 'Open in its own window', onclick: popOutCombat }, h('span', { text: '⧉' })),
     trackerMode() ? null : h('button', { class: 'icon-btn small', id: 'cbClose', type: 'button', title: 'Put the tracker away (the fight is kept)', 'aria-label': 'Close the tracker', onclick: closeCombat },
       h('span', { text: '✕' })));
@@ -6431,6 +6452,7 @@ function fitBattle() {
   const E = BV.els, m = BV.m;
   if (!E || !m) return;
   const W = E.stage.clientWidth, H = E.stage.clientHeight;
+  document.documentElement.style.setProperty('--bv-bar-h', `${E.bar ? E.bar.offsetHeight : 0}px`);   // the tracker lies over the map, just under this toolbar
   if (!W || !H) return;
   const k = Math.min(W / m.iw, H / m.ih);
   E.frame.style.width = `${Math.floor(m.iw * k)}px`;
