@@ -270,6 +270,16 @@ export function aoeScale(a, share) {
   const f = 1 + share, step = (v) => { const n = Math.round(v * f); return n === Math.round(v) ? Math.round(v) + Math.sign(share) : n; };
   return normalizeAoe({ ...a, ft: step(a.ft), width: a.shape === 'line' ? step(a.width) : a.width });
 }
+// The same area moved by (dfx, dfy), as fractions of the picture, to rest where it would if it were dropped there: a circle on a corner of the
+// grid, a cube with its edges on the lines, a cone or line starting on a corner. A cone or line keeps its length and its aim, and the whole
+// shape stops at the edge of the picture instead of bending.
+export function aoeMove(m, a, dfx, dfy) {
+  const to = (a.shape === 'circle' || a.shape === 'cube') ? snapAoeCentre(m, a, a.ax + dfx, a.ay + dfy) : snapAoeCorner(m, a.ax + dfx, a.ay + dfy);
+  const line = a.shape === 'cone' || a.shape === 'line';
+  const lo = (o, d) => Math.min(o, line ? d : o), hi = (o, d) => Math.max(o, line ? d : o);
+  const sx = clamp(to.ax - a.ax, -lo(a.ax, a.dx), 1 - hi(a.ax, a.dx)), sy = clamp(to.ay - a.ay, -lo(a.ay, a.dy), 1 - hi(a.ay, a.dy));
+  return normalizeAoe({ ...a, ax: a.ax + sx, ay: a.ay + sy, dx: a.dx + sx, dy: a.dy + sy });
+}
 // Where a circle or cube comes to rest: a circle on a corner of the grid, a cube with its edges on the lines.
 export function snapAoeCentre(m, a, fx, fy) {
   const rows = rowsOf(m), L = a.ft / ftPerSquare(m), x = fx * m.cols, y = fy * rows;

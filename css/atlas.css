@@ -1634,6 +1634,8 @@ body.table-mode .tv-order.solo .tvo-turn { font-size: clamp(18px, 2.4vw, 34px); 
 .bv-aoe-shape { fill-opacity: .32; stroke-width: 2.5; vector-effect: non-scaling-stroke; stroke-opacity: .95; }
 .bv-aoe-handle { fill: #fff; stroke: #111; stroke-width: 2px; vector-effect: non-scaling-stroke; pointer-events: all; cursor: nwse-resize; filter: drop-shadow(0 0 3px rgba(0, 0, 0, .7)); }
 .bv-aoe-shape.prev { fill-opacity: .2; stroke-dasharray: 8 5; }
+.bv-frame.aoe-over { cursor: move; }
+.bv-frame.aoe-moving { cursor: grabbing; }
 .bv-token.aoe-hit { box-shadow: 0 0 0 max(3px, calc(var(--cell) * .08)) #fff, 0 0 calc(var(--cell) * .5) #ff5a3c; }
 .bv-aoe-row select { background: rgba(255, 252, 240, .92); color: var(--ink); border: 1px solid rgba(90, 60, 25, .5); border-radius: 4px; padding: 4px 6px; font: 14px var(--f-body); }
 .bv-aoe-shapes { display: inline-flex; gap: 4px; }

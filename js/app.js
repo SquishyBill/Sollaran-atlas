@@ -6566,7 +6566,9 @@ function paintAoeHits() {
 }
 function buildAoeRow() {
   const set = (patch) => { Object.assign(BM.aoe, patch); BV.aoePrev = null; syncAoeRow(curMap()); };
-  const shapes = h('span', { class: 'bv-aoe-shapes' }, ...BT.AOE_SHAPES.map((s) => h('button', { class: 'btn small bv-tool', type: 'button', 'data-shape': s, text: BT.AOE_SHAPE_NAMES[s], onclick: () => set({ shape: s }) })));
+  // Picking a shape or a spell is starting a new one: the one that is down is taken away, ready for the next to be put down.
+  const startNew = (patch) => { const x = curMap(); if (x?.aoe) setMap({ ...x, aoe: null }, ['aoe']); set(patch); };
+  const shapes = h('span', { class: 'bv-aoe-shapes' }, ...BT.AOE_SHAPES.map((s) => h('button', { class: 'btn small bv-tool', type: 'button', 'data-shape': s, text: BT.AOE_SHAPE_NAMES[s], title: 'Put down a new one of these', onclick: () => startNew({ shape: s }) })));
   const ft = h('input', { type: 'number', id: 'bvAoeFt', min: 1, max: 1000, step: 5, title: 'Size in feet (the radius of a circle, the length of a cone or line, the side of a cube)', 'aria-label': 'Size in feet' });
   ft.addEventListener('change', () => { const v = Math.max(1, Math.min(1000, Number(ft.value) || 5)); set({ ft: v }); const x = curMap(); if (x?.aoe) setMap({ ...x, aoe: { ...x.aoe, ft: v } }, ['aoe']); });
   const wd = h('input', { type: 'number', id: 'bvAoeW', min: 1, max: 200, step: 5, title: 'Width of the line in feet', 'aria-label': 'Width in feet' });
@@ -6583,7 +6585,7 @@ function buildAoeRow() {
   const color = h('select', { id: 'bvAoeColor', 'aria-label': 'Colour' }, ...BT.AOE_COLORS.map((c) => h('option', { value: c.id, text: c.name })));
   color.addEventListener('change', () => { set({ color: color.value }); const x = curMap(); if (x?.aoe) setMap({ ...x, aoe: { ...x.aoe, color: color.value } }, ['aoe']); });
   const preset = h('select', { id: 'bvAoePreset', 'aria-label': 'A common spell' }, h('option', { value: '', text: 'A common spell…' }), ...BT.AOE_PRESETS.map((p, i) => h('option', { value: i, text: `${p.name} (${p.ft} ft ${BT.AOE_SHAPE_NAMES[p.shape].toLowerCase()})` })));
-  preset.addEventListener('change', () => { const p = BT.AOE_PRESETS[Number(preset.value)]; if (p) set({ shape: p.shape, ft: p.ft, width: p.width || 5, color: p.color }); preset.value = ''; });
+  preset.addEventListener('change', () => { const p = BT.AOE_PRESETS[Number(preset.value)]; if (p) startNew({ shape: p.shape, ft: p.ft, width: p.width || 5, color: p.color }); preset.value = ''; });
   const sq = h('input', { type: 'number', id: 'bvFtSq', min: 1, max: 100, title: 'How many feet one square of the grid is', 'aria-label': 'Feet per square' });
   sq.addEventListener('change', () => { const x = curMap(); if (x) setMap({ ...x, ft: Math.max(1, Math.min(100, Number(sq.value) || 5)) }, ['ft']); });
   const clear = h('button', { class: 'btn small ghost', id: 'bvAoeClear', type: 'button', text: 'Clear the shape', onclick: () => { const x = curMap(); BV.aoePrev = null; if (x) setMap({ ...x, aoe: null }, ['aoe']); } });
@@ -6602,7 +6604,9 @@ function syncAoeRow(m) {
   const put = (sel, v) => { const el = row.querySelector(sel); if (el !== f) el.value = v; };
   put('#bvAoeFt', A.ft); put('#bvAoeW', A.width); put('#bvAoeColor', A.color); put('#bvFtSq', m.ft);
   row.querySelector('.bv-aoe-w').hidden = A.shape !== 'line';
-  row.querySelector('#bvAoeHelp').textContent = (A.shape === 'circle' || A.shape === 'cube' ? 'Click the map to drop it.' : 'Press where it starts (on a token to start from it), drag to aim, let go.') + (m.aoe ? ' Once it is down, drag the white dot (or use Bigger and Smaller, or type the feet) to get it the right size for the picture.' : '');
+  row.querySelector('#bvAoeHelp').textContent = m.aoe
+    ? 'It is down and stays where it is. Drag it to move it. Drag the white dot (or use Bigger and Smaller, or type the feet) to get it the right size for the picture. Pick a shape or a spell to put down another.'
+    : (A.shape === 'circle' || A.shape === 'cube' ? 'Click the map to drop it.' : 'Press where it starts (on a token to start from it), drag to aim, let go.');
   paintAoeHits();
 }
 // Aiming it: a circle or cube follows the mouse and drops on a click; a cone or line starts where you press and aims as you drag.
@@ -6622,22 +6626,34 @@ function wireAoe(frame) {
     const t = tok && m.tokens.find((x) => x.id === tok.dataset.id);
     return t ? { ax: t.fx, ay: t.fy } : BT.snapAoeCorner(m, p.fx, p.fy);
   };
-  let drag = null, resize = false;
+  // Once an area is down it stays as it is: it is not aimed any more. It can be resized (the white dot), moved (drag it by its body) or cleared.
+  // The aiming above only happens while there is none down, so putting another one down means picking a shape or a spell, or Clear.
+  const inside = (m, a, p) => { const rows = BT.rowsOf(m); return BT.aoeContains(BT.aoeShape(m, a), p.fx * m.cols, p.fy * rows); };
+  let drag = null, resize = false, mv = null;
   frame.addEventListener('pointermove', (e) => {
     const m = curMap();
     if (!m || BM.tool !== 'aoe' || S.pingMode) return;
     const p = pt(e), A = BM.aoe;
     if (resize && m.aoe) { BV.aoePrev = BT.aoeResize(m, m.aoe, p.fx, p.fy); paintAoe(); paintTokens(); return; }
-    if (!drag && e.target.closest?.('.bv-aoe-handle')) { if (BV.aoePrev) { BV.aoePrev = null; paintAoe(); paintTokens(); } return; }
+    if (mv && m.aoe) { BV.aoePrev = BT.aoeMove(m, mv.a0, p.fx - mv.p0.fx, p.fy - mv.p0.fy); paintAoe(); paintTokens(); return; }
+    if (m.aoe) {
+      if (BV.aoePrev && !drag) { BV.aoePrev = null; paintAoe(); paintTokens(); }   // nothing follows the mouse once it is down
+      frame.classList.toggle('aoe-over', !e.target.closest?.('.bv-aoe-handle') && inside(m, m.aoe, p));
+      return;
+    }
     if (drag) { BV.aoePrev = shapeAt(m, drag.o, p, e); paintAoe(); paintTokens(); return; }
     if (A.shape === 'circle' || A.shape === 'cube') { BV.aoePrev = shapeAt(m, BT.snapAoeCentre(m, A, p.fx, p.fy), p, e); paintAoe(); paintTokens(); }
   });
-  frame.addEventListener('pointerleave', () => { if (!drag && BV.aoePrev) { BV.aoePrev = null; paintAoe(); paintTokens(); } });
+  frame.addEventListener('pointerleave', () => { frame.classList.remove('aoe-over'); if (!drag && !resize && !mv && BV.aoePrev) { BV.aoePrev = null; paintAoe(); paintTokens(); } });
   frame.addEventListener('pointerdown', (e) => {
     const m = curMap();
     if (!m || e.button !== 0 || BM.tool !== 'aoe' || S.pingMode) return;
     const p = pt(e), A = BM.aoe;
     if (m.aoe && e.target.closest?.('.bv-aoe-handle')) { resize = true; BV.resizing = true; BV.aoePrev = m.aoe; frame.setPointerCapture(e.pointerId); e.preventDefault(); return; }
+    if (m.aoe) {
+      if (inside(m, m.aoe, p)) { mv = { p0: p, a0: m.aoe }; BV.resizing = true; BV.aoePrev = m.aoe; frame.classList.add('aoe-moving'); frame.setPointerCapture(e.pointerId); e.preventDefault(); }
+      return;
+    }
     if (A.shape === 'circle' || A.shape === 'cube') {
       const a = shapeAt(m, BT.snapAoeCentre(m, A, p.fx, p.fy), p, e);
       BV.aoePrev = null; setMap({ ...m, aoe: a }, ['aoe']); e.preventDefault(); return;
@@ -6647,10 +6663,10 @@ function wireAoe(frame) {
     frame.setPointerCapture(e.pointerId); e.preventDefault();
   });
   const finish = (e, commit) => {
-    if (resize) {
-      const m = curMap(), a = BV.aoePrev;
-      resize = false; BV.resizing = false; BV.aoePrev = null;
-      if (m && commit && a) { BM.aoe.ft = a.ft; setMap({ ...m, aoe: a }, ['aoe']); syncAoeRow(curMap()); } else { paintAoe(); paintTokens(); }
+    if (resize || mv) {
+      const m = curMap(), a = BV.aoePrev, moved = !!mv;
+      resize = false; mv = null; BV.resizing = false; BV.aoePrev = null; frame.classList.remove('aoe-moving');
+      if (m && commit && a) { if (!moved) BM.aoe.ft = a.ft; setMap({ ...m, aoe: a }, ['aoe']); syncAoeRow(curMap()); } else { paintAoe(); paintTokens(); }
       return;
     }
     if (!drag) return;
