@@ -1234,6 +1234,9 @@ ol.gen-lines { list-style: none; padding: 0; margin: 4px 0 8px; }
 .cb-row { border: 1px solid rgba(90, 60, 25, .4); border-left: 9px solid var(--c); padding: 6px 8px 6px 8px; background: rgba(255, 250, 235, .6); background: color-mix(in srgb, var(--c) 13%, rgba(255, 250, 235, .7)); }
 .cb-row.current, .cb-group.current { box-shadow: 0 0 0 3px #d9a82b, 0 0 14px rgba(217, 168, 43, .75); }
 .cb-row.down, .cb-group.down { opacity: .55; }
+.cb-defeated { margin-top: 12px; padding-top: 8px; border-top: 1px dashed rgba(90, 60, 25, .45); }
+.cb-defeated > summary { cursor: pointer; font: 700 12px var(--f-head); letter-spacing: .12em; text-transform: uppercase; color: rgba(60, 40, 20, .75); padding: 2px 0 6px; }
+.cb-defeated[open] > summary { padding-bottom: 8px; }
 .cb-row.down .cb-name { text-decoration: line-through; }
 .cb-group { border: 2px solid var(--c); padding: 0 0 4px; background: color-mix(in srgb, var(--c) 9%, rgba(255, 250, 235, .6)); }
 .cb-ghead { background: var(--c); color: #fff8e6; padding: 6px 8px; border-radius: 3px 3px 0 0; margin-bottom: 4px; }

@@ -4956,7 +4956,7 @@ const CB = {
   undo: [], cond: null, useForm: null, optsOpen: false, published: null, lastTurn: null, turnStart: Date.now(), keys: false, seen: false,
   pubStatus: null, rollHp: lsGet('atlas-combat-rollhp') === '1', timerOn: lsGet('atlas-combat-timer') === '1',
   timerSecs: Math.max(5, Math.min(600, Number(lsGet('atlas-combat-secs')) || 60)),
-  prep: null, pvPick: null, pendingInit: new Map(), scrollTurn: false, rotate: lsGet('atlas-combat-rotate') !== '0', folded: new Set((() => { try { return JSON.parse(lsGet('atlas-combat-folded') || '[]'); } catch { return []; } })()), prepStatus: '✓ Saved', lootFor: null, lootOpts: null, lootOpen: null, give: null, pvNames: null, collapsed: lsGet('atlas-combat-collapsed') === '1', addSide: lsGet('atlas-combat-side') === 'ally' ? 'ally' : 'enemy', mineOpen: lsGet('atlas-combat-mine-open') !== '0',
+  prep: null, pvPick: null, pendingInit: new Map(), scrollTurn: false, rotate: lsGet('atlas-combat-rotate') !== '0', folded: new Set((() => { try { return JSON.parse(lsGet('atlas-combat-folded') || '[]'); } catch { return []; } })()), prepStatus: '✓ Saved', lootFor: null, lootOpts: null, lootOpen: null, give: null, pvNames: null, collapsed: lsGet('atlas-combat-collapsed') === '1', defeatedOpen: lsGet('atlas-combat-defeated-open') === '1', addSide: lsGet('atlas-combat-side') === 'ally' ? 'ally' : 'enemy', mineOpen: lsGet('atlas-combat-mine-open') !== '0',
 };
 const CB_OPEN_KEY = 'atlas-combat-open';
 const trackerMode = () => new URLSearchParams(location.search).has('tracker');
@@ -5226,12 +5226,25 @@ function fightView() {
   }
   // While the fight runs, the list starts with whoever has the turn and carries on round to those who have already gone, so the turn is always at
   // the top, beside the Next turn button, and there is no scrolling to find it (Table options can put it back in plain initiative order).
-  const at = s.started && CB.rotate ? order.findIndex((x) => x.key === s.turn) : -1;
-  const shown = at > 0 ? [...order.slice(at), ...order.slice(0, at)] : order;
+  // Enemies that are down leave the list and wait in a folded list of their own beneath it, so the list is only those still in the fight. (One that
+  // goes down on its own turn stays until the turn has passed; one that is healed comes straight back. Downed allies and players stay where they are.)
+  const defeated = order.filter((x) => x.down && CD.slotKind(x) === 'enemy' && !(s.started && s.turn === x.key));
+  const active = order.filter((x) => !defeated.includes(x));
+  const at = s.started && CB.rotate ? active.findIndex((x) => x.key === s.turn) : -1;
+  const shown = at > 0 ? [...active.slice(at), ...active.slice(0, at)] : active;
   const cards = shown.map(slotCard);
-  if (at > 0 && cards[order.length - at]) cards[order.length - at].classList.add('cb-gone-first');
-  wrap.append(h('div', { class: `cb-list${at >= 0 ? ' rotated' : ''}`, id: 'cbList' }, ...cards),
-    h('p', { class: 'muted cb-keys', text: 'Keys: N next turn · B back · Ctrl+Z undo' }));
+  if (at > 0 && cards[active.length - at]) cards[active.length - at].classList.add('cb-gone-first');
+  wrap.append(h('div', { class: `cb-list${at >= 0 ? ' rotated' : ''}`, id: 'cbList' }, ...cards));
+  if (defeated.length) {
+    const n = defeated.reduce((t, x) => t + x.members.length, 0);
+    const dd = h('details', { class: 'cb-defeated', id: 'cbDefeated', open: CB.defeatedOpen },
+      h('summary', { id: 'cbDefeatedSum', text: `Defeated enemies (${n})` }),
+      h('div', { class: 'cb-list cb-defeated-list', id: 'cbDefeatedList' }, ...defeated.map(slotCard)));
+    dd.addEventListener('toggle', () => { CB.defeatedOpen = dd.open; lsSet('atlas-combat-defeated-open', dd.open ? '1' : '0'); });
+    dd.querySelector('summary').addEventListener('click', () => { CB.defeatedOpen = !dd.open; });   // remembered at once, so a change straight after cannot redraw it shut
+    wrap.append(dd);
+  }
+  wrap.append(h('p', { class: 'muted cb-keys', text: 'Keys: N next turn · B back · Ctrl+Z undo' }));
   return wrap;
 }
 
