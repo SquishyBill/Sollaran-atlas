@@ -265,9 +265,11 @@ body.panel-open .flip.next { right: calc(var(--panel-w) + 16px); }
   font: 700 11px/16px var(--f-head); text-align: center;
 }
 .pin-label {
-  position: absolute; top: 57px; left: 50%; transform: translateX(-50%); white-space: nowrap; pointer-events: none;
-  font: 700 13px var(--f-head); letter-spacing: .05em; color: var(--ink);
-  text-shadow: 0 0 3px #f4e7c9, 0 0 3px #f4e7c9, 0 0 6px #f4e7c9, 0 0 8px #f4e7c9;
+  position: absolute; top: 58px; left: 50%; transform: translateX(-50%); white-space: nowrap; pointer-events: none;
+  font: 800 13px/1.2 var(--f-head); letter-spacing: .05em; color: var(--ink);
+  padding: 2px 8px 3px; border-radius: 4px;
+  background: rgba(244, 231, 201, .94); border: 1.5px solid var(--ink-soft);
+  box-shadow: 0 2px 5px rgba(40, 20, 5, .4);
   transition: opacity .25s;
 }
 .map-wrap.far .pin:not(:hover):not(.is-active) .pin-label { opacity: .0; }
